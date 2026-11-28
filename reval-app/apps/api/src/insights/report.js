@@ -766,6 +766,7 @@ export async function dashboard(store, grant, filter) {
     packed,
     receivedCartons,
     finishedStock,
+    rawStock,
   ] = await Promise.all([
     store.imei.units
       .aggregate([
@@ -966,6 +967,19 @@ export async function dashboard(store, grant, filter) {
     grant.permissions.includes("finished:view")
       ? finishedStockCount(store, grant, filter.lineId)
       : [],
+    !filter.lineId && grant.permissions.includes("inventory:view")
+      ? store.balances
+          .aggregate([
+            {
+              $match: {
+                account: { $in: ["receiving", "storage"] },
+                ...scopeQuery(grant),
+              },
+            },
+            { $group: { _id: null, value: { $sum: "$quantity" } } },
+          ])
+          .toArray()
+      : [],
   ]);
   return {
     production,
@@ -982,7 +996,10 @@ export async function dashboard(store, grant, filter) {
         }
       : {}),
     ...(!filter.lineId && grant.permissions.includes("inventory:view")
-      ? { receivedCartons: receivedCartons[0]?.value ?? 0 }
+      ? {
+          receivedCartons: receivedCartons[0]?.value ?? 0,
+          rawStock: cell(rawStock[0]?.value ?? 0),
+        }
       : {}),
     actions: {
       waitingBaskets,

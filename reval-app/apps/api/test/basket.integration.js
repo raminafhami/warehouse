@@ -277,6 +277,9 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
     await success(
       call(stock + "/moves", "POST", { version: 0, locationId: shelf.id }),
     );
+    const rawMetrics = await success(call("/dashboard"), 200);
+    assert.equal(rawMetrics.receivedCartons, 1);
+    assert.equal(rawMetrics.rawStock, "10");
     async function actor(username, roleId, scope) {
       const password = secret();
       await success(

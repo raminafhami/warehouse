@@ -2120,6 +2120,10 @@
                         "trendDays": { "type": "integer", "minimum": 1 },
                         "defectDays": { "type": "integer", "minimum": 1 },
                         "finishedStock": { "type": "integer", "minimum": 0 },
+                        "rawStock": {
+                          "type": "string",
+                          "pattern": "^[0-9]+(\\.[0-9]+)?$"
+                        },
                         "production": {
                           "type": "array",
                           "items": {

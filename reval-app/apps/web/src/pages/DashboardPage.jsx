@@ -23,7 +23,7 @@ const percent = new Intl.NumberFormat("fa-IR", {
   style: "percent",
   maximumFractionDigits: 1,
 });
-/** @typedef {{lines:{id:string,name:string}[],canPrint:boolean,actions:{waitingBaskets:number,openDefects:number,incomingIssues:number|null,readyForFinal:number},production:{_id:{day:string,line:string},count:number}[],quality:{_id:string,count:number,passed:number}[],stations:{_id:{line:string,station:string},count:number}[],defects:{_id:string,count:number}[],work:{_id:{line:string,status:string},count:number}[],trendDays:number,defectDays:number,finishedStock?:number,receivedCartons?:number}} Dashboard */
+/** @typedef {{lines:{id:string,name:string}[],canPrint:boolean,actions:{waitingBaskets:number,openDefects:number,incomingIssues:number|null,readyForFinal:number},production:{_id:{day:string,line:string},count:number}[],quality:{_id:string,count:number,passed:number}[],stations:{_id:{line:string,station:string},count:number}[],defects:{_id:string,count:number}[],work:{_id:{line:string,status:string},count:number}[],trendDays:number,defectDays:number,finishedStock?:number,rawStock?:string}} Dashboard */
 /** @type {Dashboard} */
 const empty = {
   lines: [],
@@ -43,6 +43,19 @@ const empty = {
   },
 };
 const colors = ["#f5a300", "#3473bf", "#3f9872", "#ad624a", "#7b69ac"];
+
+/** @param {number|string|undefined} value */
+function metricCount(value) {
+  if (value === undefined) return "—";
+  if (typeof value === "number") return fa.format(value);
+  const [whole, fraction] = value.split(".");
+  return (
+    fa.format(BigInt(whole)) +
+    (fraction
+      ? "٫" + Array.from(fraction, (digit) => fa.format(Number(digit))).join("")
+      : "")
+  );
+}
 
 /** @param {{title:string,subtitle?:string,children:import("react").ReactNode}} props */
 export function ChartCard({ title, subtitle, children }) {
@@ -151,11 +164,11 @@ export function DashboardPage({ profile }) {
       "ورود و انبار مواد",
       "/inventory",
       "inventory:view",
-      data.receivedCartons,
+      data.rawStock,
       14,
       40,
       "shipments",
-      "کارتن دریافت‌شده",
+      "قطعه در انبار",
     ],
     [
       "آماده‌سازی سبد",
@@ -325,9 +338,7 @@ export function DashboardPage({ profile }) {
                     style={{ left: x + "%", top: y + "%" }}
                   >
                     <span className="hs-ring" />
-                    <b className="hs-n">
-                      {count === undefined ? "—" : fa.format(count)}
-                    </b>
+                    <b className="hs-n">{metricCount(count)}</b>
                     <span className="hs-tip">{label}</span>
                   </Link>
                 ),
@@ -347,9 +358,7 @@ export function DashboardPage({ profile }) {
                     <b>{label}</b>
                     <span>{hint}</span>
                   </span>
-                  <strong className="hst-n">
-                    {count === undefined ? "—" : fa.format(count)}
-                  </strong>
+                  <strong className="hst-n">{metricCount(count)}</strong>
                 </>
               );
               return (
