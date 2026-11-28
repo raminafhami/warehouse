@@ -1183,6 +1183,9 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
     const finishedInventory =
       "/inventory/warehouse-stock/finished?q=" + entryCode;
     assert.equal((await success(call(finishedInventory), 200)).count, 0);
+    const beforePlacement = await success(call("/dashboard"), 200);
+    assert.equal(beforePlacement.finishedStock, 0);
+    assert.ok(beforePlacement.packed >= main.members.length);
     assert.equal(
       (await change(main, "remove", { unitId: packedPhone.id })).status,
       409,
@@ -1738,10 +1741,43 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
         (row) => row._id.line === line.name && row.count === 1,
       ),
     );
+    assert.equal(metrics.finishedStock, main.members.length);
     assert.equal(
-      (await insights("/dashboard?lineId=" + otherLine.id)).production.length,
-      0,
+      (await insights("/dashboard")).finishedStock,
+      main.members.length,
     );
+    const outsideLineMetrics = await insights(
+      "/dashboard?lineId=" + otherLine.id,
+    );
+    assert.equal(outsideLineMetrics.production.length, 0);
+    assert.equal(outsideLineMetrics.finishedStock, 0);
+    const earlierDate = dayWindow(3).$gte;
+    await product.imei.units.updateOne(
+      { _id: new ObjectId(surplus.id) },
+      { $set: { qcPassedAt: earlierDate } },
+    );
+    await product.finalChecks.insertOne({
+      _id: new ObjectId(),
+      unitId: surplus.id,
+      round: 1,
+      item: "power",
+      outcome: "pass",
+      actorId: "fixture",
+      at: earlierDate,
+    });
+    const readDashboard = (period) =>
+      insights("/dashboard?lineId=" + line.id + "&period=" + period);
+    const [todayMetrics, weekMetrics] = await Promise.all([
+      readDashboard("1"),
+      readDashboard("7"),
+    ]);
+    assert.equal(todayMetrics.trendDays, 1);
+    assert.equal(weekMetrics.defectDays, 7);
+    assert.equal(todayMetrics.production.length, 1);
+    assert.equal(weekMetrics.production.length, 2);
+    assert.equal(weekMetrics.quality.length, todayMetrics.quality.length + 1);
+    assert.equal(todayMetrics.finishedStock, weekMetrics.finishedStock);
+    assert.equal((await call("/dashboard?period=0")).status, 400);
     const tehran = dayWindow(1, new Date("2026-11-20T20:29:59Z"));
     assert.equal(tehran.$gte.toISOString(), "2026-11-19T20:30:00.000Z");
     assert.equal(tehran.$lt.toISOString(), "2026-11-20T20:30:00.000Z");

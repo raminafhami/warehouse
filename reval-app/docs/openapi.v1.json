@@ -2075,6 +2075,15 @@
         "operationId": "readDashboard",
         "parameters": [
           {
+            "name": "period",
+            "in": "query",
+            "description": "Tehran calendar days. The default uses 14 days for production and quality and 30 days for defects. Live counts retain their current state.",
+            "schema": {
+              "type": "string",
+              "enum": ["all", "1", "7", "30"]
+            }
+          },
+          {
             "name": "lineId",
             "in": "query",
             "schema": {
@@ -2108,6 +2117,9 @@
                         "defects"
                       ],
                       "properties": {
+                        "trendDays": { "type": "integer", "minimum": 1 },
+                        "defectDays": { "type": "integer", "minimum": 1 },
+                        "finishedStock": { "type": "integer", "minimum": 0 },
                         "production": {
                           "type": "array",
                           "items": {

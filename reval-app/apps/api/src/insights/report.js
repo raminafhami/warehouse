@@ -630,8 +630,10 @@ export async function dashboard(store, grant, filter) {
       ...(filter.lineId ? [{ "scope.lineId": filter.lineId }] : []),
     ],
   };
-  const last14 = dayWindow(14),
-    last30 = dayWindow(30);
+  const trendDays = filter.period === "all" ? 14 : Number(filter.period);
+  const defectDays = filter.period === "all" ? 30 : trendDays;
+  const trendWindow = filter.window ?? dayWindow(trendDays);
+  const defectWindow = filter.window ?? dayWindow(defectDays);
   const [
     production,
     quality,
@@ -644,10 +646,11 @@ export async function dashboard(store, grant, filter) {
     readyForFinal,
     packed,
     receivedCartons,
+    finishedStock,
   ] = await Promise.all([
     store.imei.units
       .aggregate([
-        { $match: { $and: [scoped, { qcPassedAt: last14 }] } },
+        { $match: { $and: [scoped, { qcPassedAt: trendWindow }] } },
         {
           $group: {
             _id: { day: dayBucket("qcPassedAt"), line: "$lineName" },
@@ -659,7 +662,7 @@ export async function dashboard(store, grant, filter) {
       .toArray(),
     store.finalChecks
       .aggregate([
-        { $match: { at: last14 } },
+        { $match: { at: trendWindow } },
         { $set: { unitKey: { $toObjectId: "$unitId" } } },
         {
           $lookup: {
@@ -708,7 +711,7 @@ export async function dashboard(store, grant, filter) {
       .toArray(),
     store.defects
       .aggregate([
-        { $match: { $and: [scoped, { at: last30 }] } },
+        { $match: { $and: [scoped, { at: defectWindow }] } },
         { $set: { partKey: { $toObjectId: "$partId" } } },
         {
           $lookup: {
@@ -841,6 +844,9 @@ export async function dashboard(store, grant, filter) {
           ])
           .toArray()
       : [],
+    grant.permissions.includes("finished:view")
+      ? finishedStockCount(store, grant, filter.lineId)
+      : [],
   ]);
   return {
     production,
@@ -848,8 +854,13 @@ export async function dashboard(store, grant, filter) {
     stations,
     defects,
     work,
+    trendDays,
+    defectDays,
     ...(grant.permissions.includes("finished:view")
-      ? { packed: packed[0]?.value ?? 0 }
+      ? {
+          packed: packed[0]?.value ?? 0,
+          finishedStock: finishedStock[0]?.value ?? 0,
+        }
       : {}),
     ...(!filter.lineId && grant.permissions.includes("inventory:view")
       ? { receivedCartons: receivedCartons[0]?.value ?? 0 }
@@ -861,4 +872,33 @@ export async function dashboard(store, grant, filter) {
       readyForFinal: readyForFinal[0]?.value ?? 0,
     },
   };
+}
+
+/** @param {Store} store @param {Grant} grant @param {string|null} lineId */
+function finishedStockCount(store, grant, lineId) {
+  /** @type {Doc[]} */
+  const pipeline = [
+    { $match: { $and: [scopeQuery(grant), { status: "placed" }] } },
+  ];
+  if (lineId) {
+    pipeline.push(
+      { $unwind: "$members" },
+      { $set: { unitKey: { $toObjectId: "$members.unitId" } } },
+      {
+        $lookup: {
+          from: store.imei.units.collectionName,
+          localField: "unitKey",
+          foreignField: "_id",
+          as: "unit",
+        },
+      },
+      { $match: { "unit.scope.lineId": lineId } },
+      { $count: "value" },
+    );
+  } else {
+    pipeline.push({
+      $group: { _id: null, value: { $sum: { $size: "$members" } } },
+    });
+  }
+  return store.finishedCartons.aggregate(pipeline).toArray();
 }

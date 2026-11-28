@@ -23,11 +23,13 @@ const percent = new Intl.NumberFormat("fa-IR", {
   style: "percent",
   maximumFractionDigits: 1,
 });
-/** @typedef {{lines:{id:string,name:string}[],canPrint:boolean,actions:{waitingBaskets:number,openDefects:number,incomingIssues:number|null,readyForFinal:number},production:{_id:{day:string,line:string},count:number}[],quality:{_id:string,count:number,passed:number}[],stations:{_id:{line:string,station:string},count:number}[],defects:{_id:string,count:number}[],work:{_id:{line:string,status:string},count:number}[],packed?:number,receivedCartons?:number}} Dashboard */
+/** @typedef {{lines:{id:string,name:string}[],canPrint:boolean,actions:{waitingBaskets:number,openDefects:number,incomingIssues:number|null,readyForFinal:number},production:{_id:{day:string,line:string},count:number}[],quality:{_id:string,count:number,passed:number}[],stations:{_id:{line:string,station:string},count:number}[],defects:{_id:string,count:number}[],work:{_id:{line:string,status:string},count:number}[],trendDays:number,defectDays:number,finishedStock?:number,receivedCartons?:number}} Dashboard */
 /** @type {Dashboard} */
 const empty = {
   lines: [],
   canPrint: false,
+  trendDays: 14,
+  defectDays: 30,
   production: [],
   quality: [],
   stations: [],
@@ -107,14 +109,30 @@ export function ChartBars({ rows, ratio = false, vertical = false }) {
 /** @param {{profile:import("../request/identity.js").Profile}} props */
 export function DashboardPage({ profile }) {
   const [lineId, setLineId] = useState("");
+  const [period, setPeriod] = useState("all");
   const result = useResource(
-    "/dashboard?" + new URLSearchParams({ lineId }),
+    "/dashboard?" + new URLSearchParams({ lineId, period }),
     empty,
     0,
   );
   const data = result.data;
+  const trendLabel =
+    data.trendDays === 1 ? "امروز" : fa.format(data.trendDays) + " روز اخیر";
+  const defectLabel =
+    data.defectDays === 1 ? "امروز" : fa.format(data.defectDays) + " روز اخیر";
   const can = (/** @type {string} */ permission) =>
     profile.permissions.includes(permission);
+  /** @param {string} path */
+  function destination(path) {
+    if (path === "/finished") return "/finished?tab=stock";
+    if (lineId && ["/assembly", "/basket"].includes(path.split("?")[0]))
+      return (
+        path +
+        (path.includes("?") ? "&" : "?") +
+        new URLSearchParams({ line: lineId })
+      );
+    return path;
+  }
   const stationTotal = data.stations.reduce(
     (total, row) => total + row.count,
     0,
@@ -178,11 +196,11 @@ export function DashboardPage({ profile }) {
       "انبار محصول",
       "/finished",
       "finished:view",
-      data.packed,
+      data.finishedStock,
       87,
       38,
       "finished",
-      "گوشی بسته‌بندی‌شده",
+      "گوشی جانمایی‌شده",
     ],
   ]);
   const kpis = /** @type {const} */ ([
@@ -196,15 +214,16 @@ export function DashboardPage({ profile }) {
     [
       "تکمیل‌شده",
       productionTotal,
-      "۱۴ روز اخیر · قبولی QC نهایی " +
+      trendLabel +
+        " · قبولی QC نهایی " +
         (checkTotal ? percent.format(passedTotal / checkTotal) : "—"),
       "final-qc",
       "finalQc:view",
     ],
     [
       "موجودی انبار محصول",
-      data.packed,
-      "گوشی بسته‌بندی‌شده",
+      data.finishedStock,
+      "گوشی جانمایی‌شده",
       "finished",
       "finished:view",
     ],
@@ -232,7 +251,7 @@ export function DashboardPage({ profile }) {
     ["پرونده خرابی باز", "/defects", "defects:view", data.actions.openDefects],
     [
       "محموله با مغایرت",
-      "/shipments",
+      "/shipments?status=discrepancy",
       "shipments:view",
       data.actions.incomingIssues ?? 0,
     ],
@@ -259,6 +278,18 @@ export function DashboardPage({ profile }) {
               </button>
             ))}
           </div>
+          <label>
+            بازهٔ تاریخ{" "}
+            <select
+              value={period}
+              onChange={(event) => setPeriod(event.target.value)}
+            >
+              <option value="all">بازهٔ پیش‌فرض داشبورد</option>
+              <option value="1">امروز</option>
+              <option value="7">۷ روز اخیر</option>
+              <option value="30">۳۰ روز اخیر</option>
+            </select>
+          </label>
           {data.canPrint && (
             <button onClick={() => openPrintPreview()}>PDF</button>
           )}
@@ -270,7 +301,7 @@ export function DashboardPage({ profile }) {
         <header className="hero-head">
           <div className="hero-sum">
             <span>
-              <b>{fa.format(productionTotal)}</b> تکمیل‌شده در ۱۴ روز اخیر
+              <b>{fa.format(productionTotal)}</b> تکمیل‌شده · {trendLabel}
             </span>
             <span>
               <b>
@@ -288,12 +319,7 @@ export function DashboardPage({ profile }) {
                 can(permission) && (
                   <Link
                     key={to}
-                    to={
-                      to +
-                      (lineId && (to === "/assembly" || to === "/basket")
-                        ? "?" + new URLSearchParams({ line: lineId })
-                        : "")
-                    }
+                    to={destination(to)}
                     className="hotspot"
                     aria-label={label}
                     style={{ left: x + "%", top: y + "%" }}
@@ -329,7 +355,7 @@ export function DashboardPage({ profile }) {
               return (
                 <li key={to}>
                   {can(permission) ? (
-                    <Link className="hero-step" to={to}>
+                    <Link className="hero-step" to={destination(to)}>
                       {content}
                     </Link>
                   ) : (
@@ -358,7 +384,11 @@ export function DashboardPage({ profile }) {
             </>
           );
           return can(permission) ? (
-            <Link className="panel kpi" key={label} to={"/" + icon}>
+            <Link
+              className="panel kpi"
+              key={label}
+              to={destination("/" + icon)}
+            >
               {content}
             </Link>
           ) : (
@@ -391,7 +421,7 @@ export function DashboardPage({ profile }) {
             <ul className="dashboard-alerts">
               {alerts.map(([label, to, , count]) => (
                 <li key={to}>
-                  <Link to={to}>
+                  <Link to={destination(to)}>
                     {label}
                     <span className="badge">{fa.format(count)}</span>
                   </Link>
@@ -404,7 +434,7 @@ export function DashboardPage({ profile }) {
         </ChartCard>
         <ChartCard
           title="تولید روزانه به تفکیک خط"
-          subtitle="گوشی تکمیل‌شده · ۱۴ روز اخیر"
+          subtitle={"گوشی تکمیل‌شده · " + trendLabel}
         >
           <ChartBars
             vertical
@@ -417,7 +447,7 @@ export function DashboardPage({ profile }) {
         </ChartCard>
         <ChartCard
           title="نرخ قبولی QC نهایی"
-          subtitle="درصد تست‌های قبول · ۱۴ روز اخیر"
+          subtitle={"درصد تست‌های قبول · " + trendLabel}
         >
           <ChartBars
             vertical
@@ -445,7 +475,7 @@ export function DashboardPage({ profile }) {
         </ChartCard>
         <ChartCard
           title="خرابی‌ها به تفکیک قطعه"
-          subtitle="پرونده‌های خرابی · ۳۰ روز اخیر"
+          subtitle={"پرونده‌های خرابی · " + defectLabel}
         >
           <ChartBars
             rows={data.defects.map((row) => ({

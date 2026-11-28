@@ -124,12 +124,16 @@ function NewCarton({ done, close }) {
 
 /** @param {{canCreate:boolean}} props */
 export function FinishedPage({ canCreate }) {
-  const [tab, setTab] = useState(/** @type {keyof typeof tabs} */ ("packing")),
-    [by, setBy] = useState("code"),
+  const [by, setBy] = useState("code"),
     [query, setQuery] = useState(""),
     [page, setPage] = useState(0),
     [open, setOpen] = useState(false);
   const [params, setParams] = useSearchParams();
+  const selectedTab = params.get("tab");
+  const tab =
+    selectedTab === "stock" || selectedTab === "placement"
+      ? selectedTab
+      : "packing";
   const [revision, reload] = useState(0);
   const navigate = useNavigate();
   const record = useResource(
@@ -167,8 +171,7 @@ export function FinishedPage({ canCreate }) {
             key={key}
             aria-pressed={key === tab}
             onClick={() => {
-              setTab(/** @type {keyof typeof tabs} */ (key));
-              setParams({});
+              setParams(key === "packing" ? {} : { tab: key });
               setPage(0);
             }}
           >

@@ -1,6 +1,6 @@
 import { openReportPrintPreview } from "../components/PrintPreview.jsx";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Pagination } from "../components/Pagination.jsx";
 import { useResource } from "../components/useResource.js";
 import { errorMessage, request } from "../request/identity.js";
@@ -16,7 +16,12 @@ const empty =
 /** @param {{profile:import("../request/identity.js").Profile}} props */
 export function ShipmentsPage({ profile }) {
   const navigate = useNavigate();
-  const [status, setStatus] = useState("");
+  const [params, setParams] = useSearchParams();
+  const selectedStatus = params.get("status");
+  const status =
+    selectedStatus && Object.hasOwn(statusLabels, selectedStatus)
+      ? selectedStatus
+      : "";
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [editor, setEditor] = useState(false);
@@ -92,7 +97,7 @@ export function ShipmentsPage({ profile }) {
                   key={key}
                   aria-pressed={status === key}
                   onClick={() => {
-                    setStatus(key);
+                    setParams(key ? { status: key } : {});
                     setPage(0);
                   }}
                 >
