@@ -75,9 +75,7 @@ export function FinalQualityPage() {
         <section className="panel page-stack">
           <div className="panel-heading">
             <h2>
-              {view === "testing"
-                ? "گوشی‌های آماده آزمون"
-                : "گوشی‌های تأییدشده"}
+              {view === "testing" ? "گوشی‌های آماده آزمون" : "صف بسته‌بندی"}
             </h2>
           </div>
           <div className="toolbar panel-pad">
@@ -159,7 +157,10 @@ export function FinalQualityDetail({ selectedId, onUpdated }) {
   const [revision, reload] = useState(0),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [preview, setPreview] = useState(false);
+    [preview, setPreview] = useState(false),
+    [packingChecks, setPackingChecks] = useState(
+      /** @type {Record<number, boolean>} */ ({}),
+    );
   const command = useCommand();
   const {
     data,
@@ -178,6 +179,12 @@ export function FinalQualityDetail({ selectedId, onUpdated }) {
     status = record?.status ?? "testing";
   const current = results.filter((row) => row.round === round),
     blocked = busy || loading;
+  const arranged = packing
+    .slice(0, -1)
+    .map((_, index) => packingChecks[index] === true);
+  const affixedIndex = packing.length - 1;
+  const allArranged = arranged.every(Boolean);
+  const allPacked = allArranged && packingChecks[affixedIndex] === true;
   /** @param {string} action @param {object} values */
   async function save(action, values) {
     if (blocked) return;
@@ -206,7 +213,7 @@ export function FinalQualityDetail({ selectedId, onUpdated }) {
       action === "pack"
         ? {
             scans: unit.numbers.map((_, index) => values.get("imei" + index)),
-            checklist: packing.map((_, index) => values.has("check" + index)),
+            checklist: packing.map((_, index) => packingChecks[index] === true),
           }
         : Object.fromEntries(values),
     );
@@ -215,8 +222,12 @@ export function FinalQualityDetail({ selectedId, onUpdated }) {
     <div className="page-stack">
       <h1>کیفیت نهایی · {unit.code}</h1>
       {!selectedId && <Link to="/final-qc">صف کیفیت نهایی</Link>}
-      <section className="panel panel-pad page-stack">
-        <p>
+      <section
+        className={
+          status === "passed" ? "page-stack" : "panel panel-pad page-stack"
+        }
+      >
+        <p className={status === "passed" ? "panel panel-pad" : undefined}>
           {unit.modelName} · {unit.colorName} · {unit.lineName} ·{" "}
           {statusLabels[status]}
         </p>
@@ -305,37 +316,90 @@ export function FinalQualityDetail({ selectedId, onUpdated }) {
             نهایی باز می‌شود.
           </p>
         )}
-        {(status === "passed" || status === "packed") && access.label && (
-          <button
-            disabled={blocked}
-            onClick={() =>
-              record?.labelAt ? setPreview(true) : void save("label", {})
-            }
-          >
-            {record?.labelAt
-              ? "نمایش و چاپ مجدد برچسب جعبه"
-              : "صدور و چاپ برچسب جعبه"}
+        {status === "packed" && access.label && record?.labelAt && (
+          <button disabled={blocked} onClick={() => setPreview(true)}>
+            چاپ مجدد برچسب جعبه
           </button>
         )}
-        {status === "passed" && access.pack && record?.labelAt && (
+        {status === "passed" && (
           <form
-            className="page-stack"
+            className="quality-packing page-stack"
             onSubmit={(event) => form("pack", event)}
           >
-            <h2>تطبیق برچسب و بسته‌بندی</h2>
-            {unit.numbers.map((_, index) => (
-              <label key={index}>
-                اسکن IMEI {index + 1} روی جعبه{" "}
-                <input name={"imei" + index} required dir="ltr" />
+            <fieldset className="page-stack" disabled={blocked || !access.pack}>
+              <legend>۱. چیدمان جعبه</legend>
+              <p>گوشی و اقلام همراه را داخل جعبه بگذارید و تک‌تک تأیید کنید.</p>
+              {packing.slice(0, -1).map((label, index) => (
+                <label key={index}>
+                  <input
+                    type="checkbox"
+                    checked={packingChecks[index] === true}
+                    onChange={(event) =>
+                      setPackingChecks({
+                        ...packingChecks,
+                        [index]: event.target.checked,
+                      })
+                    }
+                  />{" "}
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+            <fieldset className="page-stack">
+              <legend>
+                ۲. چاپ برچسب{" "}
+                {unit.numbers.length > 1 ? "IMEI1 / IMEI2" : "IMEI"} و چسباندن
+                روی جعبه اصلی
+              </legend>
+              {access.label && (
+                <button
+                  type="button"
+                  disabled={
+                    blocked ||
+                    (!record?.labelAt && (!access.pack || !allArranged))
+                  }
+                  onClick={() =>
+                    record?.labelAt
+                      ? setPreview(true)
+                      : void save("label", { checklist: arranged })
+                  }
+                >
+                  {record?.labelAt ? "چاپ مجدد برچسب جعبه" : "چاپ برچسب جعبه"}
+                </button>
+              )}
+              {access.label && !record?.labelAt && !allArranged && (
+                <p>پس از تأیید چیدمان جعبه فعال می‌شود.</p>
+              )}
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={blocked || !access.pack || !record?.labelAt}
+                  checked={packingChecks[affixedIndex] === true}
+                  onChange={(event) =>
+                    setPackingChecks({
+                      ...packingChecks,
+                      [affixedIndex]: event.target.checked,
+                    })
+                  }
+                />{" "}
+                {packing[affixedIndex]}
               </label>
-            ))}
-            {packing.map((label, index) => (
-              <label key={label}>
-                <input type="checkbox" name={"check" + index} required />{" "}
-                {label}
-              </label>
-            ))}
-            <button disabled={blocked}>ثبت بسته‌بندی</button>
+            </fieldset>
+            <fieldset
+              className="page-stack"
+              disabled={
+                blocked || !access.pack || !record?.labelAt || !allPacked
+              }
+            >
+              <legend>۳. اسکن برچسب روی جعبه و ثبت بسته‌بندی</legend>
+              {unit.numbers.map((_, index) => (
+                <label key={index}>
+                  اسکن IMEI {index + 1} روی جعبه{" "}
+                  <input name={"imei" + index} required dir="ltr" />
+                </label>
+              ))}
+              <button>ثبت بسته‌بندی</button>
+            </fieldset>
           </form>
         )}
         {!!rejections.length && (

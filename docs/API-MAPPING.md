@@ -26,7 +26,7 @@
 - `/basket` — آماده‌سازی سبد — `apps/api/src/basket/routes.js`
 - `/assembly` — مونتاژ — `apps/api/src/assembly/routes.js`
 - `/stage-qc` — کیفیت مرحله‌ای — `apps/api/src/assembly/routes.js`
-- `/final-qc` — کیفیت نهایی و بسته‌بندی — `apps/api/src/finished/routes.js`
+- `/final-qc` — کیفیت نهایی و بسته‌بندی — `apps/api/src/finished/routes.js`. `GET /api/v1/final-qc/:id` چک‌لیست مرتب را برمی‌گرداند. `POST /api/v1/final-qc/:id/label` در صدور اولیه تأیید همهٔ موارد چیدمان را در `checklist` می‌گیرد. `POST /api/v1/final-qc/:id/pack` چک‌لیست کامل و اسکن هر جایگاه را می‌گیرد.
 - `/defects` — قطعات معیوب و مرجوعی — `apps/api/src/defects/routes.js`
 - `/finished` — محصول نهایی و توزیع — `apps/api/src/finished/routes.js`
 - `/` — داشبورد — `apps/api/src/insights/routes.js`

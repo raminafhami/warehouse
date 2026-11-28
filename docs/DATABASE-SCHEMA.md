@@ -33,7 +33,7 @@
 - `reval_demo_metadata` — `database/bootstrap.js`
 - `reval_file_assets` — `shipments/store.js`
 - `reval_final_checks` — `finished/store.js`
-- `reval_final_records` — `finished/store.js`
+- `reval_final_records` — `finished/store.js`. فیلد اختیاری `packingItems` ترتیب اقلام و تأییدها را در زمان تأیید QC ذخیره می‌کند. پرونده‌های قدیمی بدون این فیلد قابل خواندن می‌مانند.
 - `reval_final_rejections` — `finished/store.js`
 - `reval_finished_cartons` — `finished/store.js`
 - `reval_hamta_evidence` — `imei/store.js`

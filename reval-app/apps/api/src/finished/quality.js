@@ -7,6 +7,7 @@ import {
   routing,
 } from "../assembly/workflow.js";
 import { lockUnit, requireConfirmed, scanCode } from "../basket/workflow.js";
+import { lookup } from "../catalog/records.js";
 import { requirePermission } from "../identity/permissions.js";
 import {
   badInput,
@@ -29,11 +30,37 @@ export const checks = {
   audio: "صدا و میکروفون",
   network: "سیم‌کارت و ارتباط",
 };
-export const packing = [
+const legacyPacking = [
   "سلامت جعبه",
   "تطابق مدل و رنگ جعبه",
   "تکمیل اقلام داخل جعبه",
 ];
+const boxConfirmations = [
+  "گوشی داخل جعبه قرار گرفت و جعبه بسته شد",
+  "برچسب IMEI روی جعبه اصلی چسبانده شد",
+];
+
+/** @param {Store} store @param {Awaited<ReturnType<typeof loadQuality>>} data @param {Session} [session] */
+async function packingItems(store, { unit, record }, session) {
+  if (record?.packingItems) return record.packingItems;
+  if (record?.status === "packed") return legacyPacking;
+  const model = await lookup(store.catalog, "models", unit.modelId, session);
+  const accessories = model?.data.accessories;
+  if (!Array.isArray(accessories)) return boxConfirmations;
+  return [
+    ...accessories.filter((item) => typeof item === "string"),
+    ...boxConfirmations,
+  ];
+}
+
+/** @param {unknown} answers @param {number} count */
+function allConfirmed(answers, count) {
+  return (
+    Array.isArray(answers) &&
+    answers.length === count &&
+    answers.every((answer) => answer === true)
+  );
+}
 
 /** @param {Store} store @param {unknown} id @param {Session} [session] */
 export async function loadQuality(store, id, session) {
@@ -121,9 +148,10 @@ async function prerequisites(store, { unit, basket, steps }, session) {
 export async function qualityDetail(store, data, actor) {
   requirePermission(actor.grant, "finalQc:view", data.unit.scope);
   const unitId = String(data.unit._id);
-  const [results, rejections] = await Promise.all([
+  const [results, rejections, packing] = await Promise.all([
     store.finalChecks.find({ unitId }).sort({ round: -1, at: 1 }).toArray(),
     store.finalRejections.find({ unitId }).sort({ round: -1 }).toArray(),
+    packingItems(store, data),
   ]);
   return {
     unit: {
@@ -175,14 +203,19 @@ export async function changeQuality(store, data, action, actor, body, session) {
       throw conflict("تأیید کیفیت نهایی در پروندهٔ گوشی ثبت نشده است.");
     if (action === "label" && record?.labelPairId === unit.pairId)
       return record;
+    const packing = await packingItems(store, data, session);
     await lockUnit(store, unit, session);
-    if (action === "label")
+    if (action === "label") {
+      requirePermission(actor.grant, "finalQc:approve", unit.scope);
+      if (!allConfirmed(body.checklist, packing.length - 1))
+        throw conflict("ابتدا همهٔ موارد چیدمان جعبه را تأیید کنید.");
       Object.assign(patch, {
+        packingItems: packing,
         labelPairId: unit.pairId,
         labelAt: at,
         labelBy: actorId,
       });
-    else {
+    } else {
       if (record?.labelPairId !== unit.pairId)
         throw conflict("ابتدا برچسب جعبه را صادر کنید.");
       if (
@@ -195,14 +228,11 @@ export async function changeQuality(store, data, action, actor, body, session) {
         )
       )
         throw conflict("اسکن هر جایگاه باید با IMEI همان جایگاه یکی باشد.");
-      if (
-        !Array.isArray(body.checklist) ||
-        body.checklist.length !== packing.length ||
-        body.checklist.some((answer) => answer !== true)
-      )
+      if (!allConfirmed(body.checklist, packing.length))
         throw conflict("همهٔ موارد بسته‌بندی باید تأیید شوند.");
       Object.assign(patch, {
         status: "packed",
+        packingItems: packing,
         packedBy: actorId,
         packedAt: at,
       });
@@ -270,6 +300,7 @@ export async function changeQuality(store, data, action, actor, body, session) {
       await prerequisites(store, data, session);
       await recordMilestone(store.imei, unit, "final-qc", actorId, session);
       patch.status = "passed";
+      patch.packingItems = await packingItems(store, data, session);
     }
   }
   if (!record) {

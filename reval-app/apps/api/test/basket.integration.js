@@ -152,6 +152,7 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
     );
     const color = await add("colors", "BLK");
     const model = await add("models", "TA-130", {
+      accessories: ["شارژر", "راهنمای کاربر"],
       colorIds: [color.id],
       imeiSlots: 2,
     });
@@ -928,7 +929,21 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
       { $set: { status: "resolved" } },
     );
     const finalOk = await success(stepQc("approve", { code: entryCode }));
-    const packedPhone = (await qc()).unit;
+    const passedDetail = await qc();
+    const packedPhone = passedDetail.unit;
+    const expectedPacking = [
+      "شارژر",
+      "راهنمای کاربر",
+      "گوشی داخل جعبه قرار گرفت و جعبه بسته شد",
+      "برچسب IMEI روی جعبه اصلی چسبانده شد",
+    ];
+    const confirmedPacking = expectedPacking.map(() => true);
+    assert.deepEqual(passedDetail.packing, expectedPacking);
+    await product.catalog.records.updateOne(
+      { _id: new ObjectId(model.id) },
+      { $set: { "data.accessories": ["کابل"] } },
+    );
+    assert.deepEqual((await qc()).packing, expectedPacking);
     const originalUnit = await product.imei.units.findOne({
       _id: new ObjectId(packedPhone.id),
     });
@@ -936,14 +951,28 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
     assert.equal(originalUnit.hamtaStatus, "pending");
     assert.equal(
       (
+        await call(
+          finalPath + "/label",
+          "POST",
+          { version: finalOk.version, checklist: confirmedPacking.slice(1) },
+          assembler,
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
         await stepQc("pack", {
           scans: packedPhone.numbers,
-          checklist: [true, true, true],
+          checklist: confirmedPacking,
         })
       ).status,
       409,
     );
-    const label = await success(stepQc("label"));
+    assert.equal((await stepQc("label")).status, 409);
+    const label = await success(
+      stepQc("label", { checklist: confirmedPacking.slice(1) }),
+    );
     const labelAgain = await success(stepQc("label"));
     assert.equal(label.version, labelAgain.version);
     assert.equal(
@@ -958,7 +987,7 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
       (
         await stepQc("pack", {
           scans: [...packedPhone.numbers].reverse(),
-          checklist: [true, true, true],
+          checklist: confirmedPacking,
         })
       ).status,
       409,
@@ -967,7 +996,16 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
       (
         await stepQc("pack", {
           scans: packedPhone.numbers,
-          checklist: [true, false, true],
+          checklist: [true, false, true, true],
+        })
+      ).status,
+      409,
+    );
+    assert.equal(
+      (
+        await stepQc("pack", {
+          scans: packedPhone.numbers,
+          checklist: confirmedPacking.slice(1),
         })
       ).status,
       409,
@@ -975,15 +1013,16 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
     const packed = await success(
       stepQc("pack", {
         scans: packedPhone.numbers,
-        checklist: [true, true, true],
+        checklist: confirmedPacking,
       }),
     );
     assert.equal(packed.status, "packed");
+    assert.deepEqual(packed.packingItems, expectedPacking);
     assert.equal(
       (
         await stepQc("pack", {
           scans: packedPhone.numbers,
-          checklist: [true, true, true],
+          checklist: confirmedPacking,
         })
       ).status,
       409,

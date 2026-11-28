@@ -287,10 +287,11 @@ async function pack(unit, key) {
   }
   const current = await send(admin, path);
   if (current.record.status !== "packed") {
+    const checklist = current.packing.map(() => true);
     const label = await send(
       admin,
       path + "/label",
-      { version: current.record.version },
+      { version: current.record.version, checklist: checklist.slice(0, -1) },
       key,
     );
     await send(
@@ -299,7 +300,7 @@ async function pack(unit, key) {
       {
         version: label.version,
         scans: unit.numbers,
-        checklist: current.packing.map(() => true),
+        checklist,
       },
       key,
     );
