@@ -33,14 +33,13 @@ export function filterSearch(value) {
   );
 }
 
-/** @param {import("mongodb").Document} filter @param {RegExp | undefined} search */
-export function balancePipeline(filter, search) {
+/** @param {import("mongodb").Document} filter @param {RegExp | undefined} search @param {boolean} [shipmentFromCarton] */
+export function balancePipeline(filter, search, shipmentFromCarton = false) {
   const pipeline = [
     { $match: filter },
     {
       $set: {
         cartonKey: { $toObjectId: "$cartonId" },
-        shipmentKey: { $toObjectId: "$shipmentId" },
       },
     },
     {
@@ -52,6 +51,15 @@ export function balancePipeline(filter, search) {
       },
     },
     { $unwind: "$carton" },
+    {
+      $set: {
+        shipmentKey: {
+          $toObjectId: shipmentFromCarton
+            ? "$carton.shipmentId"
+            : "$shipmentId",
+        },
+      },
+    },
     {
       $lookup: {
         from: "reval_shipments",

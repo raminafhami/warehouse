@@ -1,0 +1,15 @@
+{
+  "status": 200,
+  "liveInputs": [
+    {
+      "type": "text",
+      "name": "username"
+    },
+    {
+      "type": "password",
+      "name": "password"
+    }
+  ],
+  "body": "سامانه یکپارچه انبار، تولید و رهگیری\n\nنام کاربری\nرمز عبور\nورود به سامانه\nنسخه ۱٫۰",
+  "selects": 0
+}

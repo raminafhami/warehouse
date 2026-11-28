@@ -31,6 +31,7 @@ services:
       HOST: 0.0.0.0
       PORT: 4000
       APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:8080}
+      APP_ADDITIONAL_ORIGINS: ${APP_ADDITIONAL_ORIGINS:-}
       REVAL_ADMIN_USERNAME: ${REVAL_ADMIN_USERNAME:-}
       REVAL_ADMIN_PASSWORD: ${REVAL_ADMIN_PASSWORD:-}
       MONGODB_URI: mongodb://reval_app:${MONGO_PASSWORD:?Set MONGO_PASSWORD in .env}@mongo:27017/reval_dev?replicaSet=rs0&authSource=reval_dev

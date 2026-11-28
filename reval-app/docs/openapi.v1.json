@@ -544,6 +544,7 @@
     "/shipments/{id}/waybill": {
       "get": {
         "operationId": "downloadWaybill",
+        "description": "Downloads the authorized waybill, or serves it inline when preview=1.",
         "parameters": [
           {
             "name": "id",
@@ -553,6 +554,11 @@
               "type": "string",
               "pattern": "^[a-fA-F0-9]{24}$"
             }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["1"] }
           }
         ],
         "responses": {
@@ -589,6 +595,82 @@
               }
             }
           }
+        }
+      }
+    },
+    "/shipments/{id}/labels/print": {
+      "post": {
+        "operationId": "recordShipmentLabelPrint",
+        "description": "Records an authorized label print request. Omitting code selects all labels for the shipment.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^[a-fA-F0-9]{24}$" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "code": { "type": "string", "maxLength": 35 } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Print request recorded" },
+          "default": {
+            "description": "Structured API error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/inventory/stock-summary": {
+      "get": {
+        "operationId": "inventoryStockSummary",
+        "description": "Scope-filtered totals by serialized part type and supplier, including warehouse stock, in-transit custody, line custody and the low-stock threshold.",
+        "parameters": [
+          {
+            "name": "warehouseId",
+            "in": "query",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": { "type": "string", "maxLength": 100 }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Scoped part and supplier totals" },
+          "default": { "description": "Structured API error" }
+        }
+      }
+    },
+    "/handover/deliveries/{id}/export": {
+      "get": {
+        "operationId": "printMaterialDelivery",
+        "description": "Returns one authorized delivery document with parties, origin, destination and carton quantities.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^[a-fA-F0-9]{24}$" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Delivery document ready for print" },
+          "default": { "description": "Structured API error" }
         }
       }
     },

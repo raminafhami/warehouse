@@ -7,6 +7,7 @@ import {
   idText,
   invalid,
   kinds,
+  modelSpecifications,
   parentKinds,
 } from "./validation.js";
 
@@ -242,6 +243,24 @@ export async function updateRecord(store, current, value, session) {
     updates.name = text(body.name);
     updates.data = catalogData(current.kind, body.data);
     await validateReferences(store, current.kind, updates.data, session);
+  } else if (current.kind === "models") {
+    const details = fields(body.data);
+    if (
+      Object.hasOwn(details, "colorIds") ||
+      Object.hasOwn(details, "imeiSlots")
+    )
+      throw invalid("رنگ‌ها و تعداد IMEI در ویرایش مشخصات قابل تغییر نیستند.");
+    updates.name = text(body.name);
+    updates.data = {
+      ...current.data,
+      ...modelSpecifications({ ...current.data, ...details }),
+    };
+  } else if (current.kind === "suppliers") {
+    updates.name = text(body.name);
+    updates.data = catalogData(current.kind, {
+      ...current.data,
+      ...fields(body.data),
+    });
   } else {
     throw invalid("تغییر مجاز برای این رکورد مشخص نشده است.");
   }

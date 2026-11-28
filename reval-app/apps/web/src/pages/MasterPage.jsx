@@ -227,7 +227,13 @@ export function MasterPage({ profile }) {
                         {kind === "skus"
                           ? item.data.specification
                           : kind === "suppliers"
-                            ? item.data.country || "—"
+                            ? [
+                                item.data.country,
+                                item.data.phone,
+                                item.data.items?.join("، "),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ") || "—"
                             : kind === "stations"
                               ? item.data.operation || "—"
                               : kind === "warehouses"
@@ -243,11 +249,12 @@ export function MasterPage({ profile }) {
                       </td>
                       <td>
                         <div className="toolbar">
-                          {kind === "stations" && editAllowed && (
-                            <button onClick={() => setEditor(item)}>
-                              ویرایش
-                            </button>
-                          )}
+                          {["stations", "suppliers"].includes(kind) &&
+                            editAllowed && (
+                              <button onClick={() => setEditor(item)}>
+                                ویرایش
+                              </button>
+                            )}
                           {editAllowed && (
                             <button onClick={() => void toggle(item)}>
                               {item.active ? "غیرفعال‌سازی" : "فعال‌سازی"}
@@ -294,15 +301,21 @@ export function MasterPage({ profile }) {
                       {model.active ? "فعال" : "غیرفعال"}
                     </span>
                     {editAllowed && (
-                      <button onClick={() => void toggle(model)}>
-                        {model.active ? "غیرفعال‌سازی مدل" : "فعال‌سازی مدل"}
-                      </button>
+                      <>
+                        <button onClick={() => setEditor(model)}>ویرایش</button>
+                        <button onClick={() => void toggle(model)}>
+                          {model.active ? "غیرفعال‌سازی مدل" : "فعال‌سازی مدل"}
+                        </button>
+                      </>
                     )}
                     {printAllowed && (
                       <button onClick={() => setLabel(model)}>بارکد</button>
                     )}
                   </div>
                   {model.data.brand && <p>برند {model.data.brand}</p>}
+                  {model.data.accessories?.length > 0 && (
+                    <p>اقلام داخل جعبه {model.data.accessories.join("، ")}</p>
+                  )}
                 </section>
                 <Versions key={model.id} model={model} editable={editAllowed} />
               </>

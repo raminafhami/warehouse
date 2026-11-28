@@ -3,7 +3,7 @@ import { request } from "../request/identity.js";
 /** @typedef {{ id: string, kind: string, code: string, name: string, parentId: string | null, scope: Record<string,string>, data: Record<string,any>, active: boolean, version: number }} Entry */
 /** @typedef {{ data: Entry[], count: number }} EntryList */
 /** @typedef {{ id: string, revision: number, description: string, createdAt: string, lines?: {skuId:string, skuCode:string, quantity:string, stationCode:string}[], steps?: {stationId:string, stationCode:string, configuration: Record<string,unknown>}[] }} Revision */
-/** @typedef {{ key: string, label: string, type?: "number" | "check" | "lines", pick?: string, multiple?: boolean, optional?: boolean, initial?: string | number }} Field */
+/** @typedef {{ key: string, label: string, type?: "number" | "check" | "lines" | "codes" | "comma", pick?: string, multiple?: boolean, optional?: boolean, initial?: string | number, hint?:string }} Field */
 
 export const groups = [
   { title: "محصول و مدل‌ها", kinds: ["models", "colors"] },
@@ -37,6 +37,18 @@ export const schemas = {
     { key: "specification", label: "مشخصات فنی", optional: true },
     { key: "imeiSlots", label: "تعداد IMEI", type: "number", initial: 2 },
     { key: "colorIds", label: "رنگ‌ها", pick: "colors", multiple: true },
+    { key: "screen", label: "نمایشگر", optional: true },
+    { key: "chipset", label: "پردازنده", optional: true },
+    { key: "memory", label: "حافظه", optional: true },
+    { key: "camera", label: "دوربین", optional: true },
+    { key: "battery", label: "باتری", optional: true },
+    { key: "os", label: "سیستم‌عامل", optional: true },
+    {
+      key: "accessories",
+      label: "اقلام داخل جعبه",
+      type: "comma",
+      optional: true,
+    },
   ],
   skus: [
     { key: "partTypeId", label: "نوع قطعه", pick: "partTypes" },
@@ -114,7 +126,17 @@ export const schemas = {
       optional: true,
     },
   ],
-  suppliers: [{ key: "country", label: "کشور", optional: true }],
+  suppliers: [
+    { key: "country", label: "کشور", optional: true },
+    { key: "phone", label: "شماره تماس", optional: true },
+    {
+      key: "items",
+      label: "کد اقلام تأمین‌شده",
+      type: "codes",
+      hint: "با فاصله یا کاما جدا کنید",
+      optional: true,
+    },
+  ],
 };
 
 /** @param {string} kind @param {AbortSignal} signal @param {boolean} [activeOnly] @returns {Promise<Entry[]>} */

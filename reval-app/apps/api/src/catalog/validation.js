@@ -135,7 +135,15 @@ export function catalogData(kind, input) {
         minLineStock: integer(body.minLineStock ?? 0, 0, 1000000),
       };
     case "suppliers":
-      return { country: text(body.country, 80, true) };
+      return {
+        country: text(body.country, 80, true),
+        phone: text(body.phone, 40, true),
+        items: [
+          ...new Set(
+            list(body.items, true).map((value) => catalogCode("skus", value)),
+          ),
+        ],
+      };
     case "skus":
       return {
         partTypeId: idText(body.partTypeId),
@@ -146,8 +154,7 @@ export function catalogData(kind, input) {
       return {
         colorIds: ids(body.colorIds),
         imeiSlots: integer(body.imeiSlots, 1, 2),
-        brand: text(body.brand, 80, true),
-        specification: text(body.specification, 500, true),
+        ...modelSpecifications(body),
       };
     case "stations": {
       const allowedRoleIds = list(body.allowedRoleIds, true).map((value) =>
@@ -182,4 +189,21 @@ export function catalogData(kind, input) {
     default:
       return {};
   }
+}
+
+/** @param {Record<string, unknown>} body */
+export function modelSpecifications(body) {
+  return {
+    brand: text(body.brand, 80, true),
+    specification: text(body.specification, 500, true),
+    screen: text(body.screen, 120, true),
+    chipset: text(body.chipset, 120, true),
+    memory: text(body.memory, 120, true),
+    camera: text(body.camera, 120, true),
+    battery: text(body.battery, 120, true),
+    os: text(body.os, 120, true),
+    accessories: [
+      ...new Set(list(body.accessories, true).map((value) => text(value, 120))),
+    ],
+  };
 }

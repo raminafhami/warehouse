@@ -1,4 +1,4 @@
-import { openPrintPreview } from "../components/PrintPreview.jsx";
+import { openReportPrintPreview } from "../components/PrintPreview.jsx";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useResource } from "../components/useResource.js";
@@ -7,7 +7,7 @@ import {
   requestStatus,
   useHandoverCommand,
 } from "../handover/api.js";
-import { errorMessage, RequestError } from "../request/identity.js";
+import { errorMessage, request, RequestError } from "../request/identity.js";
 
 /** @typedef {import("../handover/api.js").Detail} Detail */
 /** @typedef {import("../handover/api.js").Delivery} Delivery */
@@ -350,6 +350,8 @@ function DeliveryPanel({
   command,
 }) {
   const [mode, setMode] = useState("receive");
+  const [printError, setPrintError] = useState("");
+  const [preparingPrint, setPreparingPrint] = useState(false);
   const transit = items.some((item) => Number(item.transit) > 0);
   const onLine = items.some((item) => Number(item.line) > 0);
   const receiving =
@@ -366,6 +368,41 @@ function DeliveryPanel({
         ? returnTransit
         : returnLine;
   const selected = mode === "line" ? "line" : "transit";
+
+  async function printDelivery() {
+    setPreparingPrint(true);
+    setPrintError("");
+    try {
+      /** @type {{delivery:Delivery,requestCode:string,origin:string,destination:string,issuer:string,receiver:string,items:Item[]}} */
+      const report = await request(
+        "/handover/deliveries/" + delivery.id + "/export",
+      );
+      openReportPrintPreview({
+        title: "حواله تحویل به تولید · " + report.delivery.code,
+        context: [
+          "درخواست " + report.requestCode,
+          "مبدأ " + report.origin + " · مقصد " + report.destination,
+          "صادرکننده " +
+            (report.issuer || "—") +
+            " · تأییدکننده " +
+            (report.receiver || "—"),
+        ],
+        headers: ["کارتن", "کد کالا", "صادرشده", "در راه", "کنار خط", "برگشتی"],
+        rows: report.items.map((item) => [
+          item.cartonCode,
+          item.skuCode,
+          item.issued,
+          item.transit,
+          item.line,
+          item.returned,
+        ]),
+      });
+    } catch (error) {
+      setPrintError(errorMessage(error));
+    } finally {
+      setPreparingPrint(false);
+    }
+  }
 
   /** @param {FormEvent} event */
   function submit(event) {
@@ -403,10 +440,16 @@ function DeliveryPanel({
         <div className="toolbar">
           <span className="badge">{deliveryStatus[delivery.status]}</span>
           {printAllowed && (
-            <button onClick={() => openPrintPreview()}>چاپ</button>
+            <button
+              disabled={preparingPrint}
+              onClick={() => void printDelivery()}
+            >
+              چاپ
+            </button>
           )}
         </div>
       </header>
+      {printError && <p role="alert">{printError}</p>}
       {delivery.reason && <p>{delivery.reason}</p>}
       {transit &&
         (data.access.approve || data.access.reject) &&

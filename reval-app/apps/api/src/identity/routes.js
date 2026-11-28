@@ -64,14 +64,14 @@ function searchInput(value) {
   );
 }
 
-/** @param {Store} store @param {{ origin: string, ttl: number, demo?:boolean, loopbackAlias?:string }} options */
+/** @param {Store} store @param {{ origin: string, ttl: number, demo?:boolean, loopbackAlias?:string, additionalOrigins?:string[] }} options */
 export function identityRouter(
   store,
-  { origin, ttl, demo = false, loopbackAlias = origin },
+  { origin, ttl, demo = false, loopbackAlias = origin, additionalOrigins = [] },
 ) {
   const router = express.Router();
   const secure = origin.startsWith("https://");
-  const origins = [origin, loopbackAlias];
+  const origins = new Set([origin, loopbackAlias, ...additionalOrigins]);
   /** @type {Map<string, { count: number, expiresAt: number }>} */
   const attempts = new Map();
 
@@ -90,7 +90,7 @@ export function identityRouter(
       response.set("Cache-Control", "no-store");
       if (
         !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
-        !origins.includes(request.get("Origin") ?? "")
+        !origins.has(request.get("Origin") ?? "")
       ) {
         next(new ApiError(403, "INVALID_ORIGIN", "مبدأ درخواست معتبر نیست."));
         return;

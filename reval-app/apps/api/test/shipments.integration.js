@@ -150,6 +150,10 @@ test("shipment scopes, waybill validity, cartoning, receipt replay and quarantin
       return "/shipments/" + response.result.id;
     }
     const shipment = await create("WB-1");
+    assert.equal(
+      (await call(shipment)).result.shipment.createdByName,
+      (await call("/auth/session")).result.name,
+    );
     const secondShipment = await create("WB-2", 1);
     const thirdShipment = await create("WB-3", 1, outside.id);
     const scopedList = await call("/shipments", "GET", undefined, {
@@ -192,6 +196,18 @@ test("shipment scopes, waybill validity, cartoning, receipt replay and quarantin
     assert.equal(downloaded.status, 200);
     assert.match(downloaded.disposition, /^attachment/);
     assert.deepEqual(downloaded.body, file);
+    const preview = await call(shipment + "/waybill?preview=1");
+    assert.equal(preview.status, 200);
+    assert.equal(preview.disposition, "inline");
+    assert.deepEqual(preview.body, file);
+    assert.equal(
+      (
+        await call(shipment + "/waybill?preview=1", "GET", undefined, {
+          cookie: outsider,
+        })
+      ).status,
+      403,
+    );
     assert.equal(
       (
         await call(shipment + "/waybill", "GET", undefined, {
@@ -230,8 +246,14 @@ test("shipment scopes, waybill validity, cartoning, receipt replay and quarantin
       400,
     );
     assert.equal((await scan("CTN-1405-0010", { quantity: "0" })).status, 400);
-    const first = await scan("CTN-1405-0001");
+    const first = await scan("CTN-1405-0001", {
+      quantity: "۵",
+      invoice: "INV-01",
+    });
     assert.equal(first.status, 201);
+    assert.equal(first.result.quantity, "5");
+    assert.equal(first.result.invoice, "INV-01");
+    assert.equal((await call(shipment)).result.cartons[0].invoice, "INV-01");
     const labelPath = shipment + "/labels/" + first.result.code;
     const label = await call(labelPath);
     assert.equal(label.status, 200);
@@ -239,6 +261,34 @@ test("shipment scopes, waybill validity, cartoning, receipt replay and quarantin
     assert.equal(
       (await call(labelPath, "GET", undefined, { cookie: outsider })).status,
       403,
+    );
+    const printPath = shipment + "/labels/print";
+    assert.equal(
+      (await call(printPath, "POST", { code: "CTN-1405-9999" })).status,
+      404,
+    );
+    assert.equal(
+      (await call(printPath, "POST", {}, { cookie: outsider })).status,
+      403,
+    );
+    assert.equal(
+      (await call(printPath, "POST", { code: first.result.code })).status,
+      204,
+    );
+    assert.equal((await call(printPath, "POST", {})).status, 204);
+    const prints = await identity.audit
+      .find({
+        action: "shipment.labels.print",
+        result: "success",
+        entityId: shipment.split("/").at(-1),
+      })
+      .sort({ at: 1, _id: 1 })
+      .toArray();
+    assert.equal(prints.length, 2);
+    assert.ok(prints.every((item) => item.actorId));
+    assert.deepEqual(
+      prints.map((item) => item.after?.code ?? item.after?.selection),
+      [first.result.code, "all"],
     );
     assert.equal((await scan("CTN-1405-0001")).status, 409);
     assert.equal(
@@ -264,6 +314,13 @@ test("shipment scopes, waybill validity, cartoning, receipt replay and quarantin
       200,
     );
     assert.equal(await store.balances.countDocuments(), 0);
+    const exportRows = await call("/shipments/export?all=true&size=1");
+    assert.equal(exportRows.result.data.length, 3);
+    assert.equal(
+      exportRows.result.data.find((row) => shipment.endsWith(row.id))
+        .totalPieces,
+      "7",
+    );
 
     const open = (await call(shipment)).result.shipment;
     const confirm = (key, payload, path = shipment) =>

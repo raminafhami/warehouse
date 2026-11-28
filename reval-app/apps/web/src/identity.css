@@ -312,8 +312,122 @@ pre {
 .shipment-section {
   margin-block: 1rem;
 }
+.shipment-editor {
+  inline-size: min(560px, calc(100vw - 2rem));
+  max-inline-size: none;
+  padding: 0;
+  border-radius: 12px;
+}
+.editor.shipment-editor::backdrop {
+  background: rgb(0 0 0 / 42%);
+  backdrop-filter: none;
+}
+.shipment-editor form {
+  display: block;
+}
+.shipment-editor-header,
+.shipment-editor-footer {
+  display: flex;
+  align-items: center;
+  padding: 16px 20px;
+}
+.shipment-editor-header {
+  justify-content: space-between;
+  border-block-end: 1px solid #e8e1d8;
+}
+.shipment-editor-header h2 {
+  margin: 0;
+}
+.shipment-editor-header button {
+  inline-size: 38px;
+  block-size: 38px;
+  padding: 0;
+  font-size: 17px;
+  line-height: 1;
+}
+.shipment-editor-body {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px 20px;
+}
+.shipment-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+.shipment-editor-body label {
+  display: grid;
+  gap: 7px;
+}
+.shipment-editor-body input,
+.shipment-editor-body select,
+.shipment-editor-body textarea {
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+.shipment-file-picker {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 12px;
+  border: 1px dashed #d6c6ae;
+  border-radius: 10px;
+  background: #f7f4ef;
+}
+.shipment-file-picker strong,
+.shipment-file-picker small {
+  display: block;
+}
+.shipment-file-icon,
+.shipment-file-button {
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: #fff;
+}
+.shipment-file-picker input {
+  position: absolute;
+  inset: 0;
+  block-size: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.shipment-file-picker:focus-within {
+  outline: 2px solid #986300;
+}
+.shipment-editor-meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 14px;
+  margin: 0;
+}
+.shipment-editor-meta dd {
+  margin: 0;
+}
+.shipment-editor-footer {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+  border-block-start: 1px solid #e8e1d8;
+}
+@media (max-width: 560px) {
+  .shipment-editor-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .inventory-section {
   margin-block: 1rem;
+}
+.inventory-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  padding: 1rem;
+}
+@media (max-width: 900px) {
+  .inventory-summary-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .location-map {
   display: grid;
@@ -327,6 +441,18 @@ pre {
 }
 .shipment-summary form {
   margin-block-start: 0.8rem;
+}
+.waybill-preview {
+  margin: 1rem 0 0;
+}
+.waybill-preview img {
+  max-inline-size: 100%;
+  max-block-size: 32rem;
+  object-fit: contain;
+}
+.waybill-preview object {
+  inline-size: 100%;
+  block-size: min(60vh, 40rem);
 }
 .version-panel {
   margin-block-start: 1rem;

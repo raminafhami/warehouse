@@ -28,6 +28,7 @@ import {
   scopeQuery,
 } from "./queries.js";
 import { inventoryStore } from "./store.js";
+import { inventorySummary } from "./summary.js";
 
 /** @typedef {Awaited<ReturnType<typeof import("../identity/sessions.js").identify>>} Actor */
 /** @typedef {ReturnType<typeof import("../identity/store.js").identityStore>} IdentityStore */
@@ -38,7 +39,7 @@ import { inventoryStore } from "./store.js";
 /** @typedef {import("express").Response} Response */
 /** @typedef {import("mongodb").ClientSession} Session */
 /** @typedef {{ actor: import("../identity/store.js").User | null, module: string, action: string, correlationId: string }} AuditContext */
-/** @typedef {(actor:Actor, request:Request, session:Session, authorize:(scope:Scope)=>void)=>Promise<object>} Mutation */
+/** @typedef {(actor:Actor, request:Request, session:Session, authorize:(scope:Scope)=>void)=>Promise<Record<string,unknown> & {auditBefore?:object}>} Mutation */
 
 /** @param {Response} response @param {unknown} result @param {number} [status] */
 const reply = (response, result, status = 200) =>
@@ -300,6 +301,19 @@ export function inventoryRouter(identity, authenticate, event) {
     },
   );
 
+  router.get("/stock-summary", async (request, response) => {
+    const actor = await authenticate(request, response);
+    modulePermission(actor, "view");
+    const warehouseId = request.query.warehouseId
+      ? idText(request.query.warehouseId)
+      : undefined;
+    const search = request.query.q ? filterSearch(request.query.q) : undefined;
+    reply(
+      response,
+      await inventorySummary(store, catalog, actor.grant, warehouseId, search),
+    );
+  });
+
   router.get("/warehouse-stock/:kind", async (request, response) => {
     const kind = request.params.kind;
     if (kind !== "defects" && kind !== "finished") throw badInput();
@@ -527,8 +541,12 @@ export function inventoryRouter(identity, authenticate, event) {
       }
       const context = event(response, "inventory", action);
       const result = await identity.database.transaction(async (session) => {
-        const value = await handler(actor, request, session, (scope) =>
-          requirePermission(actor.grant, "inventory:" + permission, scope),
+        const { auditBefore, ...value } = await handler(
+          actor,
+          request,
+          session,
+          (scope) =>
+            requirePermission(actor.grant, "inventory:" + permission, scope),
         );
         await appendAudit(
           identity,
@@ -536,6 +554,7 @@ export function inventoryRouter(identity, authenticate, event) {
           {
             result: "success",
             entityId: idText(request.params.id),
+            ...(auditBefore ? { before: auditBefore } : {}),
             after: value,
           },
           session,

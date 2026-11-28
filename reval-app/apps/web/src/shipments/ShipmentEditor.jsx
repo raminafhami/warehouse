@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useResource } from "../components/useResource.js";
 import { errorMessage, request } from "../request/identity.js";
-import { uploadWaybill } from "./api.js";
+import { dateLabel, uploadWaybill } from "./api.js";
 
 const emptyOptions =
   /** @type {{warehouses:import("./api.js").Choice[],suppliers:import("./api.js").Choice[]}} */ ({
@@ -9,12 +9,13 @@ const emptyOptions =
     suppliers: [],
   });
 
-/** @param {{ onClose: () => void, onCreated: (id:string, warning:string) => void }} props */
-export function ShipmentEditor({ onClose, onCreated }) {
+/** @param {{ receiverName:string, onClose: () => void, onCreated: (id:string, warning:string) => void }} props */
+export function ShipmentEditor({ receiverName, onClose, onCreated }) {
   const options = useResource("/shipments/options", emptyOptions, 0);
   const dialog = useRef(/** @type {HTMLDialogElement|null} */ (null));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [filename, setFilename] = useState("");
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
@@ -60,80 +61,138 @@ export function ShipmentEditor({ onClose, onCreated }) {
   return (
     <dialog
       ref={dialog}
-      className="panel editor"
+      className="panel editor shipment-editor"
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onClose();
       }}
     >
-      <h2>ثبت محموله جدید</h2>
+      <header className="shipment-editor-header">
+        <h2>ثبت محموله جدید</h2>
+        <button
+          type="button"
+          aria-label="بستن"
+          onClick={onClose}
+          disabled={busy}
+        >
+          ×
+        </button>
+      </header>
       <form onSubmit={create}>
-        <label>
-          انبار مقصد
-          <select name="warehouseId" required defaultValue="">
-            <option value="">انتخاب انبار</option>
-            {options.data.warehouses.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.code} · {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          تأمین‌کننده
-          <select name="supplierId" required defaultValue="">
-            <option value="">انتخاب تأمین‌کننده</option>
-            {options.data.suppliers.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.code} · {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          شمارهٔ بارنامه یا سند حمل
-          <input name="waybillNumber" required maxLength={80} />
-        </label>
-        <label>
-          شمارهٔ سفارش خرید
-          <input name="purchaseOrder" maxLength={80} />
-        </label>
-        <label>
-          تعداد کارتن طبق بارنامه
-          <input
-            name="expectedCartons"
-            type="number"
-            min={1}
-            max={10000}
-            required
-          />
-        </label>
-        <label>
-          فایل بارنامه
-          <input
-            name="file"
-            type="file"
-            accept="image/jpeg,image/png,application/pdf"
-          />
-        </label>
-        <label>
-          توضیحات
-          <textarea name="notes" maxLength={500} rows={2} />
-        </label>
-        {(error || options.error) && (
-          <p role="alert">{error || options.error}</p>
-        )}
-        {options.loading && <p role="status">در حال دریافت فهرست…</p>}
-        {!options.loading &&
-          !options.error &&
-          (!options.data.warehouses.length ||
-            !options.data.suppliers.length) && (
-            <p>
-              برای ثبت محموله دست‌کم یک انبار مجاز و یک تأمین‌کنندهٔ فعال لازم
-              است.
-            </p>
+        <div className="shipment-editor-body">
+          {options.data.warehouses.length === 1 ? (
+            <input
+              type="hidden"
+              name="warehouseId"
+              value={options.data.warehouses[0].id}
+            />
+          ) : (
+            options.data.warehouses.length > 1 && (
+              <label>
+                انبار مقصد
+                <select name="warehouseId" required defaultValue="">
+                  <option value="">انتخاب انبار</option>
+                  {options.data.warehouses.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} · {item.code}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )
           )}
-        <div className="toolbar">
+          <div className="shipment-editor-grid">
+            <label>
+              تأمین‌کننده
+              <select
+                key={options.loading ? "loading" : "ready"}
+                name="supplierId"
+                required
+                defaultValue={options.data.suppliers[0]?.id ?? ""}
+              >
+                {!options.data.suppliers.length && (
+                  <option value="">انتخاب تأمین‌کننده</option>
+                )}
+                {options.data.suppliers.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {item.code}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              شماره بارنامه / سند حمل
+              <input
+                name="waybillNumber"
+                dir="ltr"
+                placeholder="BL-..."
+                required
+                maxLength={80}
+              />
+            </label>
+            <label>
+              شماره سفارش خرید (اختیاری)
+              <input name="purchaseOrder" dir="ltr" maxLength={80} />
+            </label>
+            <label>
+              تعداد کارتن طبق بارنامه
+              <input
+                name="expectedCartons"
+                type="number"
+                min={1}
+                max={10000}
+                defaultValue={6}
+                required
+              />
+            </label>
+          </div>
+          <label>
+            بارنامه
+            <span className="shipment-file-picker">
+              <span aria-hidden="true" className="shipment-file-icon">
+                +
+              </span>
+              <span>
+                <strong>{filename || "تصویر یا PDF بارنامه"}</strong>
+                <small>PNG، JPG یا PDF · حداکثر ۱٫۵ مگابایت</small>
+              </span>
+              <span className="shipment-file-button">انتخاب فایل</span>
+              <input
+                name="file"
+                type="file"
+                aria-label="انتخاب فایل بارنامه"
+                accept="image/jpeg,image/png,application/pdf"
+                onChange={(event) =>
+                  setFilename(event.target.files?.[0]?.name ?? "")
+                }
+              />
+            </span>
+          </label>
+          <label>
+            توضیحات
+            <textarea name="notes" maxLength={500} rows={2} />
+          </label>
+          <dl className="shipment-editor-meta">
+            <dt>اپراتور دریافت‌کننده</dt>
+            <dd>{receiverName}</dd>
+            <dt>تاریخ ورود</dt>
+            <dd>{dateLabel.format(new Date())}</dd>
+          </dl>
+          {(error || options.error) && (
+            <p role="alert">{error || options.error}</p>
+          )}
+          {options.loading && <p role="status">در حال دریافت فهرست…</p>}
+          {!options.loading &&
+            !options.error &&
+            (!options.data.warehouses.length ||
+              !options.data.suppliers.length) && (
+              <p>
+                برای ثبت محموله دست‌کم یک انبار مجاز و یک تأمین‌کنندهٔ فعال لازم
+                است.
+              </p>
+            )}
+        </div>
+        <footer className="toolbar shipment-editor-footer">
           <button
             className="primary"
             disabled={
@@ -143,12 +202,12 @@ export function ShipmentEditor({ onClose, onCreated }) {
               !options.data.suppliers.length
             }
           >
-            ایجاد و ادامهٔ ثبت پالت‌ها
+            ایجاد و ادامه ثبت پالت‌ها
           </button>
           <button type="button" onClick={onClose} disabled={busy}>
             انصراف
           </button>
-        </div>
+        </footer>
       </form>
     </dialog>
   );

@@ -8,12 +8,14 @@ export function readConfig(env) {
     production: /^reval$/,
   };
 
-  if (!(
-    mode === "development" ||
-    mode === "test" ||
-    mode === "staging" ||
-    mode === "production"
-  )) {
+  if (
+    !(
+      mode === "development" ||
+      mode === "test" ||
+      mode === "staging" ||
+      mode === "production"
+    )
+  ) {
     throw new Error(
       "NODE_ENV must be development, test, staging or production.",
     );
@@ -92,6 +94,31 @@ export function readIdentityOptions(env) {
       "SESSION_TTL_SECONDS must be an integer between 60 and 86400.",
     );
   }
+  const additionalOrigins = [
+    ...new Set(
+      (env.APP_ADDITIONAL_ORIGINS ?? "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ),
+  ].map((value) => {
+    try {
+      const extra = new URL(value);
+      if (
+        extra.origin !== value ||
+        extra.protocol !== parsed.protocol ||
+        (extra.protocol === "http:" &&
+          !["localhost", "127.0.0.1"].includes(extra.hostname))
+      ) {
+        throw new Error("Invalid origin");
+      }
+      return value;
+    } catch {
+      throw new Error(
+        "APP_ADDITIONAL_ORIGINS must contain exact origins using the APP_ORIGIN protocol.",
+      );
+    }
+  });
   const mode = env.NODE_ENV ?? "development";
   if (
     (mode === "development" || mode === "test") &&
@@ -99,7 +126,7 @@ export function readIdentityOptions(env) {
   ) {
     parsed.hostname =
       parsed.hostname === "localhost" ? "127.0.0.1" : "localhost";
-    return { origin, ttl, loopbackAlias: parsed.origin };
+    return { origin, ttl, loopbackAlias: parsed.origin, additionalOrigins };
   }
-  return { origin, ttl };
+  return { origin, ttl, additionalOrigins };
 }

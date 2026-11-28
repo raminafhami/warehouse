@@ -80,6 +80,36 @@ test("requires HTTPS for staging identity and retains a loopback development ori
   );
 });
 
+test("validates and deduplicates exact additional browser origins", () => {
+  const APP_ORIGIN = "https://warehouse.example.test";
+  const options = readIdentityOptions({
+    NODE_ENV: "production",
+    APP_ORIGIN,
+    APP_ADDITIONAL_ORIGINS:
+      " https://192.0.2.10, https://192.0.2.10:7221, https://192.0.2.10 ",
+  });
+  assert.deepEqual(options.additionalOrigins, [
+    "https://192.0.2.10",
+    "https://192.0.2.10:7221",
+  ]);
+  for (const value of [
+    "*",
+    "https://example.test/path",
+    "https://user@example.test",
+    "http://localhost:5173",
+  ]) {
+    assert.throws(
+      () =>
+        readIdentityOptions({
+          NODE_ENV: "production",
+          APP_ORIGIN,
+          APP_ADDITIONAL_ORIGINS: value,
+        }),
+      /APP_ADDITIONAL_ORIGINS/,
+    );
+  }
+});
+
 test("serves health and structured HTTP errors", async (t) => {
   let ready = false;
   const server = createApp({ isReady: async () => ready }).listen(

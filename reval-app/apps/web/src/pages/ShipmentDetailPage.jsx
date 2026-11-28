@@ -26,8 +26,9 @@ export function ShipmentDetailPage({ profile }) {
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const [selectedPallet, setSelectedPallet] = useState("");
+  const [showWaybill, setShowWaybill] = useState(false);
   const [label, setLabel] = useState(
-    /** @type {{code:string,title:string}|null} */ (null),
+    /** @type {{code:string,title:string,all?:boolean}|null} */ (null),
   );
   const [retryingReceipt, setRetryingReceipt] = useState(false);
   const receiptAttempt = useRef(
@@ -75,6 +76,14 @@ export function ShipmentDetailPage({ profile }) {
   const approve = open && allowShipmentAction(profile, shipment, "approve");
   const attach = open && allowShipmentAction(profile, shipment, "create");
   const print = allowShipmentAction(profile, shipment, "pdf");
+  const labelCodes = [
+    ...loaded.pallets.map((item) => item.code),
+    ...loaded.cartons.map((item) => item.code),
+  ];
+  /** @param {string} code */
+  const labelUrl = (code) =>
+    "/api/v1" + base + "/labels/" + encodeURIComponent(code);
+  const waybillUrl = "/api/v1" + base + "/waybill";
   const pending = shipment.scannedCartons > shipment.receivedCartons;
   const needsReason =
     shipment.scannedCartons !== shipment.expectedCartons ||
@@ -172,6 +181,7 @@ export function ShipmentDetailPage({ profile }) {
             code: form.get("cartonCode"),
             skuId: form.get("skuId"),
             lot: form.get("lot"),
+            invoice: form.get("invoice"),
             quantity: String(form.get("quantity") ?? ""),
             condition: form.get("condition"),
           },
@@ -210,11 +220,28 @@ export function ShipmentDetailPage({ profile }) {
             محمولهٔ <bdi>{shipment.code}</bdi>
           </h1>
         </div>
-        <span
-          className={shipment.status === "approved" ? "badge active" : "badge"}
-        >
-          {statusLabels[shipment.status]}
-        </span>
+        <div className="toolbar">
+          {print && labelCodes.length > 0 && (
+            <button
+              onClick={() =>
+                setLabel({
+                  code: labelCodes[0],
+                  title: "برچسب‌های بارکد پالت و کارتن",
+                  all: true,
+                })
+              }
+            >
+              چاپ برچسب پالت و کارتن
+            </button>
+          )}
+          <span
+            className={
+              shipment.status === "approved" ? "badge active" : "badge"
+            }
+          >
+            {statusLabels[shipment.status]}
+          </span>
+        </div>
       </header>
       <section className="panel panel-pad shipment-summary">
         <p>
@@ -231,9 +258,37 @@ export function ShipmentDetailPage({ profile }) {
         </p>
         {shipment.notes && <p>{shipment.notes}</p>}
         {shipment.waybill && (
-          <a href={"/api/v1" + base + "/waybill"} download>
-            دریافت {shipment.waybill.name}
-          </a>
+          <>
+            <div className="toolbar">
+              <button
+                type="button"
+                aria-expanded={showWaybill}
+                onClick={() => setShowWaybill((current) => !current)}
+              >
+                تصویر بارنامه
+              </button>
+              <a href={waybillUrl} download>
+                دریافت {shipment.waybill.name}
+              </a>
+            </div>
+            {showWaybill && (
+              <figure className="waybill-preview">
+                {shipment.waybill.contentType === "application/pdf" ? (
+                  <object
+                    data={waybillUrl + "?preview=1"}
+                    type="application/pdf"
+                    aria-label="پیش‌نمایش بارنامه"
+                  >
+                    <a href={waybillUrl} download>
+                      دریافت فایل بارنامه
+                    </a>
+                  </object>
+                ) : (
+                  <img src={waybillUrl + "?preview=1"} alt="تصویر بارنامه" />
+                )}
+              </figure>
+            )}
+          </>
         )}
         {attach && (
           <form className="toolbar" onSubmit={upload}>
@@ -287,6 +342,9 @@ export function ShipmentDetailPage({ profile }) {
               </label>
               <label>
                 بچ تأمین‌کننده <input name="lot" maxLength={80} />
+              </label>
+              <label>
+                شماره فاکتور <input name="invoice" dir="ltr" maxLength={80} />
               </label>
               <label>
                 کد کالا
@@ -362,6 +420,7 @@ export function ShipmentDetailPage({ profile }) {
                   <th>بارکد کارتن</th>
                   <th>کد کالا</th>
                   <th>تعداد</th>
+                  <th>فاکتور</th>
                   <th>وضعیت</th>
                   {(edit || print) && <th>عملیات</th>}
                 </tr>
@@ -379,6 +438,9 @@ export function ShipmentDetailPage({ profile }) {
                         {carton.lot && <small> · بچ {carton.lot}</small>}
                       </td>
                       <td>{carton.quantity}</td>
+                      <td>
+                        <bdi>{carton.invoice || "—"}</bdi>
+                      </td>
                       <td>
                         {carton.condition === "quarantine" ? "قرنطینه" : "سالم"}{" "}
                         ·{" "}
@@ -509,7 +571,20 @@ export function ShipmentDetailPage({ profile }) {
         <BarcodeLabel
           title={label.title}
           code={label.code}
-          src={"/api/v1" + base + "/labels/" + encodeURIComponent(label.code)}
+          src={labelUrl(label.code)}
+          additional={
+            label.all
+              ? labelCodes
+                  .slice(1)
+                  .map((code) => ({ code, src: labelUrl(code) }))
+              : []
+          }
+          beforePrint={() =>
+            request(base + "/labels/print", {
+              method: "POST",
+              body: label.all ? {} : { code: label.code },
+            })
+          }
           onClose={() => setLabel(null)}
         />
       )}

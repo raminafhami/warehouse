@@ -376,6 +376,15 @@ test("stock custody, rollback, concurrent reservations, adjustment and ledger re
     });
     assert.equal(adjusted.status, 201, JSON.stringify(adjusted.error));
     assert.equal(adjusted.data.balance.quantity, "0");
+    assert.equal(adjusted.data.adjustment.previousQuantity, "1");
+    assert.equal(adjusted.data.adjustment.resultingQuantity, "0");
+    const audit = await identity.audit.findOne({
+      action: "stock.adjust",
+      result: "success",
+      entityId: first.data.id,
+    });
+    assert.equal(audit?.before?.quantity, "1");
+    assert.equal(audit?.after?.balance?.quantity, "0");
     const reversal = await adjust({
       version: adjusted.data.balance.version,
       reversesId: adjusted.data.adjustment.id,
@@ -414,6 +423,16 @@ test("stock custody, rollback, concurrent reservations, adjustment and ledger re
       manager,
     );
     assert.equal(history.data.count, 2);
+    assert.deepEqual(
+      history.data.data.map((row) => [
+        row.previousQuantity,
+        row.resultingQuantity,
+      ]),
+      [
+        ["0", "1"],
+        ["1", "0"],
+      ],
+    );
 
     const fractionalPath = "/inventory/cartons/" + second.data.id;
     const fractional = (await call(fractionalPath)).data;

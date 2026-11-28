@@ -37,6 +37,7 @@ test("identity, password rotation, scoped access, audit and session lifecycle", 
       readIdentityOptions({
         NODE_ENV: "test",
         APP_ORIGIN: origin,
+        APP_ADDITIONAL_ORIGINS: "http://127.0.0.1:5180",
         SESSION_TTL_SECONDS: "3600",
       }),
     ),
@@ -125,6 +126,32 @@ test("identity, password rotation, scoped access, audit and session lifecycle", 
       403,
     );
     assert.equal((await signIn("bootstrap", "invalid password")).status, 401);
+    const secondaryLogin = await call("/auth/login", {
+      method: "POST",
+      body: { username: "bootstrap", password: initial },
+      sourceOrigin: "http://127.0.0.1:5180",
+    });
+    assert.equal(secondaryLogin.status, 200);
+    assert.equal(
+      (
+        await call("/auth/logout", {
+          method: "POST",
+          cookie: cookiePart(secondaryLogin),
+          sourceOrigin: "http://127.0.0.1:5180",
+        })
+      ).status,
+      204,
+    );
+    assert.equal(
+      (
+        await call("/auth/login", {
+          method: "POST",
+          body: { username: "bootstrap", password: initial },
+          sourceOrigin: "http://127.0.0.1:5181",
+        })
+      ).status,
+      403,
+    );
     const aliasLogin = await call("/auth/login", {
       method: "POST",
       body: { username: "bootstrap", password: initial },

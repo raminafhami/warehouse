@@ -276,6 +276,48 @@ export function handoverRouter(identity, authenticate, event) {
       });
     },
   );
+  router.get("/deliveries/:id/export", async (request, response) => {
+    event(response, "handover", "delivery.document");
+    const actor = await authenticate(request, response);
+    permission(actor, "view");
+    permission(actor, "pdf");
+    const delivery = await loadDelivery(store, objectId(request.params.id));
+    const row = await loadRequest(store, objectId(delivery.requestId));
+    requireSide(actor, "view", row, "either");
+    requireSide(actor, "pdf", row, "either");
+    const deliveryId = String(delivery._id);
+    const [items, issuer, receiver] = await Promise.all([
+      store.custody.find({ deliveryId }).sort({ cartonCode: 1 }).toArray(),
+      identity.users.findOne(
+        { _id: objectId(delivery.issuerId) },
+        { projection: { name: 1 } },
+      ),
+      delivery.receiverId
+        ? identity.users.findOne(
+            { _id: objectId(delivery.receiverId) },
+            { projection: { name: 1 } },
+          )
+        : null,
+    ]);
+    await appendAudit(
+      identity,
+      event(response, "handover", "delivery.document"),
+      {
+        result: "success",
+        entityId: deliveryId,
+      },
+    );
+    reply(response, {
+      delivery: publicDelivery(delivery),
+      requestCode: row.code,
+      origin: row.warehouseName,
+      destination: row.lineName,
+      issuer: issuer?.name ?? "",
+      receiver: receiver?.name ?? "",
+      items: items.map(publicCustody),
+    });
+  });
+
   router.get("/requests/:id", async (request, response) => {
     const actor = await authenticate(request, response);
     const row = await loadRequest(store, objectId(request.params.id));

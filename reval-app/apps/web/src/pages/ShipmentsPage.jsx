@@ -1,4 +1,4 @@
-import { openPrintPreview } from "../components/PrintPreview.jsx";
+import { openReportPrintPreview } from "../components/PrintPreview.jsx";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Pagination } from "../components/Pagination.jsx";
@@ -26,8 +26,38 @@ export function ShipmentsPage({ profile }) {
 
   async function print() {
     try {
-      await request("/shipments/export?" + query);
-      openPrintPreview();
+      const filters = new URLSearchParams({ status, q: search, all: "true" });
+      /** @type {typeof empty} */
+      const report = await request("/shipments/export?" + filters);
+      openReportPrintPreview({
+        title: "گزارش محموله‌های ورودی",
+        context: [
+          "وضعیت: " +
+            (statusLabels[/** @type {keyof typeof statusLabels} */ (status)] ??
+              "همه"),
+          ...(search ? ["جست‌وجو: " + search] : []),
+        ],
+        headers: [
+          "شماره",
+          "تأمین‌کننده",
+          "تاریخ",
+          "بارنامه",
+          "پالت",
+          "کارتن",
+          "قطعات",
+          "وضعیت",
+        ],
+        rows: report.data.map((item) => [
+          item.code,
+          item.supplierName,
+          dateLabel.format(new Date(item.createdAt)),
+          item.waybillNumber,
+          item.palletCount.toLocaleString("fa"),
+          item.scannedCartons.toLocaleString("fa"),
+          item.totalPieces ?? "0",
+          statusLabels[item.status],
+        ]),
+      });
     } catch (error) {
       setError(errorMessage(error));
     }
@@ -100,6 +130,8 @@ export function ShipmentsPage({ profile }) {
                 <th>بارنامه / سفارش خرید</th>
                 <th>پالت</th>
                 <th>کارتن ثبت‌شده / بارنامه</th>
+                <th>قطعات</th>
+                <th>دریافت‌کننده</th>
                 <th>وضعیت</th>
               </tr>
             </thead>
@@ -123,6 +155,8 @@ export function ShipmentsPage({ profile }) {
                     {item.scannedCartons.toLocaleString("fa")} /{" "}
                     {item.expectedCartons.toLocaleString("fa")}
                   </td>
+                  <td>{item.totalPieces ?? "0"}</td>
+                  <td>{item.createdByName || "—"}</td>
                   <td>
                     <span
                       className={
@@ -149,6 +183,7 @@ export function ShipmentsPage({ profile }) {
       </section>
       {editor && (
         <ShipmentEditor
+          receiverName={profile.name}
           onClose={() => setEditor(false)}
           onCreated={(id, warning) =>
             void navigate("/shipments/" + id, { state: { warning } })

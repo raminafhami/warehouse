@@ -5,7 +5,12 @@ import { errorMessage, request } from "../request/identity.js";
 
 /** @param {{ kind: string, entry?: import("./catalog.js").Entry, onClose: () => void, onSave: () => void }} props */
 export function CatalogEditor({ kind, entry, onClose, onSave }) {
-  const fields = schemas[kind] ?? [];
+  const fields = (schemas[kind] ?? []).filter(
+    (field) =>
+      !entry ||
+      kind !== "models" ||
+      !["colorIds", "imeiSlots"].includes(field.key),
+  );
   const options = useOptions(
     fields.flatMap((field) => (field.pick ? [field.pick] : [])),
   );
@@ -33,6 +38,14 @@ export function CatalogEditor({ kind, entry, onClose, onSave }) {
             if (field.multiple) return [field.key, form.getAll(field.key)];
             if (field.type === "check") return [field.key, form.has(field.key)];
             if (field.type === "number") return [field.key, Number(value)];
+            if (field.type === "codes" || field.type === "comma")
+              return [
+                field.key,
+                value
+                  .split(field.type === "codes" ? /[،,\s]+/u : /[،,]+/u)
+                  .map((item) => item.trim())
+                  .filter(Boolean),
+              ];
             if (field.type === "lines")
               return [
                 field.key,
@@ -134,11 +147,14 @@ export function CatalogEditor({ kind, entry, onClose, onSave }) {
                   ) : (
                     <input
                       name={field.key}
-                      type={field.type ?? "text"}
-                      defaultValue={value}
+                      type={field.type === "number" ? "number" : "text"}
+                      defaultValue={
+                        Array.isArray(value) ? value.join("، ") : value
+                      }
                       required={!field.optional}
                     />
                   )}
+                  {field.hint && <small>{field.hint}</small>}
                 </label>
               );
             })}

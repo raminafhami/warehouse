@@ -95,7 +95,12 @@ test("catalog uniqueness, scope, barcode and immutable BOM and routing snapshots
     }
     const unit = await add("units", "PCS");
     const type = await add("partTypes", "BAT", { unitId: unit.id });
-    const supplier = await add("suppliers", "SUP-A");
+    const supplier = await add("suppliers", "SUP-A", {
+      phone: "+98 21 12345678",
+      items: ["bat-01", "BAT-01", "PCB"],
+    });
+    assert.equal(supplier.data.phone, "+98 21 12345678");
+    assert.deepEqual(supplier.data.items, ["BAT-01", "PCB"]);
     const sku = await add("skus", "BAT-01", {
       partTypeId: type.id,
       supplierId: supplier.id,
@@ -143,7 +148,11 @@ test("catalog uniqueness, scope, barcode and immutable BOM and routing snapshots
     const model = await add("models", "TA-130", {
       colorIds: [color.id],
       imeiSlots: 2,
+      screen: "2.4 inch",
+      accessories: ["دفترچه راهنما", "کابل"],
     });
+    assert.equal(model.data.screen, "2.4 inch");
+    assert.deepEqual(model.data.accessories, ["دفترچه راهنما", "کابل"]);
     const badModel = await create("models", "TA-999", {
       colorIds: [supplier.id],
       imeiSlots: 2,
@@ -423,6 +432,39 @@ test("catalog uniqueness, scope, barcode and immutable BOM and routing snapshots
       ).status,
       403,
     );
+    const modelPath = "/master/models/" + model.id;
+    const currentModel = (await call(modelPath)).data;
+    const update = {
+      version: currentModel.version,
+      name: "مدل آزمایشی",
+      data: { screen: "2.8 inch" },
+    };
+    assert.equal((await call(modelPath, "PATCH", update, reader)).status, 403);
+    assert.equal(
+      (
+        await call(modelPath, "PATCH", {
+          ...update,
+          data: { imeiSlots: 1 },
+        })
+      ).status,
+      400,
+    );
+    const updated = await call(modelPath, "PATCH", update);
+    assert.equal(updated.status, 200);
+    assert.equal(updated.data.data.screen, "2.8 inch");
+    assert.deepEqual(updated.data.data.colorIds, [color.id]);
+    assert.equal(updated.data.data.imeiSlots, 2);
+    assert.equal((await call(modelPath, "PATCH", update)).status, 409);
+
+    const supplierPath = "/master/suppliers/" + supplier.id;
+    const editedSupplier = await call(supplierPath, "PATCH", {
+      version: supplier.version,
+      name: supplier.name,
+      data: { phone: "02111111111" },
+    });
+    assert.equal(editedSupplier.status, 200);
+    assert.equal(editedSupplier.data.data.phone, "02111111111");
+    assert.deepEqual(editedSupplier.data.data.items, ["BAT-01", "PCB"]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     try {

@@ -1,8 +1,9 @@
-import { Decimal128, ObjectId } from "mongodb";
+import { ObjectId } from "mongodb";
 import { ApiError } from "../http-error.js";
 import { activeReference } from "../catalog/records.js";
-import { idText, integer, quantity } from "../catalog/validation.js";
+import { idText, integer } from "../catalog/validation.js";
 import { fields, text } from "../identity/validation.js";
+import { commandAmount, decimal } from "../inventory/amounts.js";
 
 /** @typedef {ReturnType<typeof import("./store.js").shipmentStore>} Store */
 /** @typedef {ReturnType<typeof import("../catalog/store.js").catalogStore>} Catalog */
@@ -39,14 +40,14 @@ export function assertOpen(shipment) {
 }
 
 /**
- * @param {Store} store @param {Catalog} catalog @param {unknown} input @param {string} actorId
+ * @param {Store} store @param {Catalog} catalog @param {unknown} input @param {{id:string, name:string}} actor
  * @param {Session} session @param {(scope: Scope) => void} authorize
  */
 export async function createShipment(
   store,
   catalog,
   input,
-  actorId,
+  actor,
   session,
   authorize,
 ) {
@@ -94,7 +95,8 @@ export async function createShipment(
     status: "receiving",
     notes: text(body.notes, 500, true),
     createdAt: new Date(),
-    createdBy: actorId,
+    createdBy: actor.id,
+    createdByName: actor.name,
     version: 0,
   };
   await store.shipments.insertOne(record, { session });
@@ -173,10 +175,10 @@ export async function scanCarton(store, catalog, shipment, input, session) {
     String(type.data.unitId),
     session,
   );
-  const scale = Number(unit.data.scale);
-  if (quantity(body.quantity, scale) % quantity(unit.data.step, scale) !== 0n) {
-    throw violation("مقدار کارتن با گام واحد شمارش سازگار نیست.");
-  }
+  const quantity = commandAmount(body.quantity, {
+    scale: Number(unit.data.scale),
+    step: String(unit.data.step),
+  });
   const condition = body.condition ?? "accepted";
   if (condition !== "accepted" && condition !== "quarantine")
     throw violation("وضعیت کارتن معتبر نیست.");
@@ -189,7 +191,8 @@ export async function scanCarton(store, catalog, shipment, input, session) {
     skuId: String(sku._id),
     skuCode: sku.code,
     lot: text(body.lot, 80, true),
-    quantity: Decimal128.fromString(String(body.quantity)),
+    invoice: text(body.invoice, 80, true),
+    quantity: decimal(quantity),
     state: "scanned",
     condition,
     at: new Date(),

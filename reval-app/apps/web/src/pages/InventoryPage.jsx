@@ -9,7 +9,7 @@ import { errorMessage, request } from "../request/identity.js";
 
 /** @typedef {import("../inventory/api.js").Balance} Balance */
 /** @typedef {import("../inventory/api.js").Pallet} Pallet */
-/** @typedef {import("../inventory/api.js").Summary} Summary */
+/** @typedef {{parts:{id:string,code:string,name:string,warehouse:string,transit:string,line:string,minimum:number,low:boolean}[],suppliers:{id:string,name:string,cartons:number,warehouse:string,line:string}[]}} InventorySummary */
 /** @typedef {import("../inventory/api.js").Movement} Movement */
 /** @typedef {import("../inventory/InventoryAction.jsx").Action} Action */
 /** @typedef {import("../handover/api.js").Item} Custody */
@@ -26,18 +26,22 @@ const warehouseViews = /** @type {const} */ ([
 const tabs = [
   ["map", "نقشهٔ جانمایی"],
   ["balances", "کارتن‌ها"],
-  ["summary", "خلاصهٔ قطعه و تأمین‌کننده"],
+  ["summary", "خلاصه بر اساس قطعه و تأمین‌کننده"],
   ["pallets", "پالت‌ها و جانمایی"],
   ["custody", "در راه و در خط"],
   ["ledger", "تاریخچهٔ گردش"],
   ["adjustments", "اصلاحات موجودی"],
 ];
 const empty =
-  /** @type {{data:(Balance|Pallet|Summary|Movement|Custody|CartonCustody|WarehouseStock)[],count:number}} */ ({
+  /** @type {{data:(Balance|Pallet|Movement|Custody|CartonCustody|WarehouseStock)[],count:number}} */ ({
     data: [],
     count: 0,
   });
 const none = /** @type {import("../inventory/api.js").Choice[]} */ ([]);
+const emptySummary = /** @type {InventorySummary} */ ({
+  parts: [],
+  suppliers: [],
+});
 const balanceAccounts = ["receiving", "storage", "quarantine"];
 const cartonAccounts = [...balanceAccounts, "transit", "production"];
 
@@ -84,11 +88,7 @@ export function InventoryPage({ profile }) {
     if (location) inventoryQuery.set("locationId", location);
   } else if (zone === "quarantine") {
     inventoryQuery.set("account", "quarantine");
-  } else if (
-    !specializedStock &&
-    (cartons || tab === "summary") &&
-    selectedAccount
-  ) {
+  } else if (!specializedStock && cartons && selectedAccount) {
     inventoryQuery.set("account", selectedAccount);
   }
   if (zone === "materials") inventoryQuery.set("zone", zone);
@@ -103,8 +103,13 @@ export function InventoryPage({ profile }) {
           ? "carton-stock"
           : tab;
   const entries = useResource(
-    "/inventory/" + path + "?" + inventoryQuery,
+    tab === "summary" ? null : "/inventory/" + path + "?" + inventoryQuery,
     empty,
+    revision,
+  );
+  const summary = useResource(
+    tab === "summary" ? "/inventory/stock-summary?" + inventoryQuery : null,
+    emptySummary,
     revision,
   );
   const canMove = profile.permissions.includes("inventory:transfer");
@@ -168,7 +173,14 @@ export function InventoryPage({ profile }) {
           },
           {
             label: "رکوردهای فیلترشده",
-            value: entries.loading ? undefined : entries.data.count,
+            value:
+              tab === "summary"
+                ? summary.loading
+                  ? undefined
+                  : summary.data.parts.length + summary.data.suppliers.length
+                : entries.loading
+                  ? undefined
+                  : entries.data.count,
           },
         ]}
       />
@@ -235,31 +247,27 @@ export function InventoryPage({ profile }) {
               ))}
             </select>
           </label>
-          {!specializedStock &&
-            zone !== "quarantine" &&
-            (cartons || tab === "summary") && (
-              <label>
-                حساب موجودی
-                <select
-                  value={selectedAccount}
-                  onChange={(event) => {
-                    setAccount(event.target.value);
-                    setPage(0);
-                  }}
-                >
-                  <option value="">همه</option>
-                  {(cartons ? cartonAccounts : balanceAccounts)
-                    .filter(
-                      (key) => zone !== "materials" || key !== "quarantine",
-                    )
-                    .map((key) => (
-                      <option key={key} value={key}>
-                        {accountLabels[key]}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            )}
+          {!specializedStock && zone !== "quarantine" && cartons && (
+            <label>
+              حساب موجودی
+              <select
+                value={selectedAccount}
+                onChange={(event) => {
+                  setAccount(event.target.value);
+                  setPage(0);
+                }}
+              >
+                <option value="">همه</option>
+                {(cartons ? cartonAccounts : balanceAccounts)
+                  .filter((key) => zone !== "materials" || key !== "quarantine")
+                  .map((key) => (
+                    <option key={key} value={key}>
+                      {accountLabels[key]}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           {!ledger && (
             <label>
               {zone === "defects"
@@ -335,9 +343,9 @@ export function InventoryPage({ profile }) {
             </div>
           </div>
         )}
-        {(error || options.error || entries.error) && (
+        {(error || options.error || entries.error || summary.error) && (
           <p className="panel-pad" role="alert">
-            {error || options.error || entries.error}
+            {error || options.error || entries.error || summary.error}
           </p>
         )}
         {notice && (
@@ -345,7 +353,15 @@ export function InventoryPage({ profile }) {
             {notice}
           </p>
         )}
-        {entries.loading ? (
+        {tab === "summary" ? (
+          summary.loading ? (
+            <p className="panel-pad" role="status">
+              در حال دریافت موجودی…
+            </p>
+          ) : (
+            !summary.error && <SummaryTables data={summary.data} />
+          )
+        ) : entries.loading ? (
           <p className="panel-pad" role="status">
             در حال دریافت موجودی…
           </p>
@@ -356,15 +372,12 @@ export function InventoryPage({ profile }) {
             {ledger ? (
               <History
                 rows={/** @type {Movement[]} */ (entries.data.data)}
+                adjustments={tab === "adjustments"}
                 onReverse={
                   tab === "adjustments" && canAdjust
                     ? (item) => void reverse(item)
                     : undefined
                 }
-              />
-            ) : tab === "summary" ? (
-              <SummaryTable
-                rows={/** @type {Summary[]} */ (entries.data.data)}
               />
             ) : specializedStock ? (
               <WarehouseStockTable
@@ -408,7 +421,9 @@ export function InventoryPage({ profile }) {
             )}
           </div>
         )}
-        <Pagination page={page} count={entries.data.count} onPage={setPage} />
+        {tab !== "summary" && (
+          <Pagination page={page} count={entries.data.count} onPage={setPage} />
+        )}
       </section>
       {action && (
         <InventoryAction
@@ -607,40 +622,72 @@ function PalletTable({ rows, onMove }) {
   );
 }
 
-/** @param {{rows:Summary[]}} props */
-function SummaryTable({ rows }) {
+/** @param {{data:InventorySummary}} props */
+function SummaryTables({ data }) {
   return (
-    <table>
-      <thead>
-        <tr>
-          <th>کد کالا</th>
-          <th>تأمین‌کننده</th>
-          <th>محل دریافت</th>
-          <th>جانمایی‌شده</th>
-          <th>قرنطینه</th>
-          <th>رزرو</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((item) => (
-          <tr key={item.skuId + ":" + item.supplierId}>
-            <td>
-              <bdi>{item.skuCode}</bdi>
-            </td>
-            <td>{item.supplierName}</td>
-            <td>{item.receiving}</td>
-            <td>{item.storage}</td>
-            <td>{item.quarantine}</td>
-            <td>{item.reserved}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="inventory-summary-grid">
+      <section className="panel table-scroll">
+        <h2 className="panel-pad">بر اساس نوع قطعه</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>قطعه</th>
+              <th>انبار</th>
+              <th>در راه</th>
+              <th>در اختیار تولید</th>
+              <th>حداقل خط</th>
+              <th>هشدار</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.parts.map((item) => (
+              <tr key={item.id}>
+                <td>
+                  <bdi>{item.code}</bdi> {item.name}
+                </td>
+                <td>{item.warehouse}</td>
+                <td>{item.transit}</td>
+                <td>{item.line}</td>
+                <td>{item.minimum.toLocaleString("fa-IR")}</td>
+                <td>
+                  <span className={item.low ? "badge warn" : "badge active"}>
+                    {item.low ? "زیر حداقل" : "کافی"}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+      <section className="panel table-scroll">
+        <h2 className="panel-pad">بر اساس تأمین‌کننده</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>تأمین‌کننده</th>
+              <th>کارتن</th>
+              <th>باقی‌مانده انبار</th>
+              <th>باقی‌مانده خط</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.suppliers.map((item) => (
+              <tr key={item.id}>
+                <td>{item.name}</td>
+                <td>{item.cartons.toLocaleString("fa-IR")}</td>
+                <td>{item.warehouse}</td>
+                <td>{item.line}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </div>
   );
 }
 
-/** @param {{rows:Movement[],onReverse?:(item:Movement)=>void}} props */
-function History({ rows, onReverse }) {
+/** @param {{rows:Movement[],adjustments:boolean,onReverse?:(item:Movement)=>void}} props */
+function History({ rows, adjustments, onReverse }) {
   return (
     <table>
       <thead>
@@ -650,6 +697,8 @@ function History({ rows, onReverse }) {
           <th>مبدأ</th>
           <th>مقصد</th>
           <th>مقدار</th>
+          {adjustments && <th>موجودی قبل</th>}
+          {adjustments && <th>موجودی بعد</th>}
           <th>علت</th>
           {onReverse && <th>عملیات</th>}
         </tr>
@@ -664,6 +713,8 @@ function History({ rows, onReverse }) {
             <td>{item.fromLocationCode ?? accountLabels[item.from]}</td>
             <td>{item.toLocationCode ?? accountLabels[item.to]}</td>
             <td>{item.quantity}</td>
+            {adjustments && <td>{item.previousQuantity ?? "—"}</td>}
+            {adjustments && <td>{item.resultingQuantity ?? "—"}</td>}
             <td>{item.reason || "—"}</td>
             {onReverse && (
               <td>

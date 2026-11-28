@@ -9,7 +9,8 @@ import {
   requirePermission,
   scopeKeys,
 } from "../identity/permissions.js";
-import { objectId, pageInput, text } from "../identity/validation.js";
+import { fields, objectId, pageInput, text } from "../identity/validation.js";
+import { amountText, minor } from "../inventory/amounts.js";
 import { maxWaybillBytes, parseWaybill, saveWaybill } from "./files.js";
 import {
   absent,
@@ -150,20 +151,44 @@ export function shipmentsRouter(identity, authenticate, event) {
     }
     const { skip, size } = pageInput(request.query);
     const filter = filters.length ? { $and: filters } : {};
+    const shipments = store.shipments
+      .find(filter)
+      .sort({ createdAt: -1, sequence: -1 });
+    if (!exporting || request.query.all !== "true")
+      shipments.skip(skip).limit(size);
     const [data, count] = await Promise.all([
-      store.shipments
-        .find(filter)
-        .sort({ createdAt: -1, sequence: -1 })
-        .skip(skip)
-        .limit(size)
-        .toArray(),
+      shipments.toArray(),
       store.shipments.countDocuments(filter),
     ]);
+    const pieceTotals = new Map(
+      (
+        await store.cartons
+          .aggregate([
+            {
+              $match: {
+                shipmentId: { $in: data.map((row) => String(row._id)) },
+                state: { $ne: "removed" },
+              },
+            },
+            { $group: { _id: "$shipmentId", pieces: { $sum: "$quantity" } } },
+          ])
+          .toArray()
+      ).map((row) => [
+        String(row._id),
+        amountText(minor(row.pieces.toString())),
+      ]),
+    );
     if (exporting)
       await appendAudit(identity, event(response, "shipments", action), {
         result: "success",
       });
-    reply(response, { data: data.map(publicShipment), count });
+    reply(response, {
+      data: data.map((shipment) => ({
+        ...publicShipment(shipment),
+        totalPieces: pieceTotals.get(String(shipment._id)) ?? "0",
+      })),
+      count,
+    });
   });
 
   router.post("/", async (request, response) => {
@@ -177,7 +202,7 @@ export function shipmentsRouter(identity, authenticate, event) {
           store,
           catalog,
           request.body,
-          String(actor.user._id),
+          { id: String(actor.user._id), name: actor.user.name },
           session,
           (scope) => requirePermission(actor.grant, "shipments:create", scope),
         ),
@@ -373,11 +398,8 @@ export function shipmentsRouter(identity, authenticate, event) {
     }),
   );
 
-  router.get("/:id/labels/:code", async (request, response) => {
-    const actor = await authenticate(request, response);
-    const shipment = await load(objectId(request.params.id), actor, "view");
-    requirePermission(actor.grant, "shipments:pdf", shipment.scope);
-    const code = text(request.params.code, 35);
+  /** @param {Shipment} shipment @param {string} code */
+  async function findLabel(shipment, code) {
     const shipmentId = String(shipment._id);
     const record = code.startsWith("PLT-")
       ? await store.pallets.findOne({ shipmentId, code })
@@ -387,6 +409,36 @@ export function shipmentsRouter(identity, authenticate, event) {
           state: { $ne: "removed" },
         });
     if (!record) throw absent();
+    return record;
+  }
+
+  router.post("/:id/labels/print", async (request, response) => {
+    const context = event(response, "shipments", "shipment.labels.print");
+    const actor = await authenticate(request, response);
+    const shipment = await load(objectId(request.params.id), actor, "view");
+    requirePermission(actor.grant, "shipments:pdf", shipment.scope);
+    const requestedCode = text(fields(request.body).code, 35, true);
+    const shipmentId = String(shipment._id);
+    const selection = requestedCode
+      ? { code: (await findLabel(shipment, requestedCode)).code }
+      : { selection: "all", shipmentCode: shipment.code };
+    await appendAudit(
+      identity,
+      { ...context, actor: actor.user },
+      {
+        result: "success",
+        entityId: shipmentId,
+        after: selection,
+      },
+    );
+    response.status(204).end();
+  });
+
+  router.get("/:id/labels/:code", async (request, response) => {
+    const actor = await authenticate(request, response);
+    const shipment = await load(objectId(request.params.id), actor, "view");
+    requirePermission(actor.grant, "shipments:pdf", shipment.scope);
+    const record = await findLabel(shipment, text(request.params.code, 35));
     const png = await bwip.toBuffer({
       bcid: "code128",
       text: record.code,
@@ -406,9 +458,12 @@ export function shipmentsRouter(identity, authenticate, event) {
       shipmentId: String(shipment._id),
     });
     if (!file) throw absent();
+    const preview = request.query.preview === "1";
+    if (!preview) response.attachment(file.name);
+    else response.set("Content-Disposition", "inline");
     response
-      .attachment(file.name)
       .type(file.type)
+      .set("Cache-Control", "private, no-store")
       .set("X-Content-Type-Options", "nosniff")
       .send(Buffer.from(file.content.value()));
   });

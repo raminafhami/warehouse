@@ -369,13 +369,19 @@ export async function adjustBalance(
     from: value < 0n ? balance.account : "adjustment",
     to: value > 0n ? balance.account : "adjustment",
     quantity: decimal(value < 0n ? -value : value),
+    previousQuantity: amountText(before),
+    resultingQuantity: amountText(after),
     actorId,
     at: new Date(),
     reason,
     ...(reversesId ? { reversesId } : {}),
   };
   await store.ledger.insertOne(entry, { session });
-  return { balance: publicBalance(result), adjustment: publicLedger(entry) };
+  return {
+    balance: publicBalance(result),
+    adjustment: publicLedger(entry),
+    auditBefore: publicBalance(balance),
+  };
 }
 
 /** @param {Store} store @param {Catalog} catalog @param {Balance} balance @param {unknown} input @param {string} actorId @param {Session} session @param {string} [requestId] */

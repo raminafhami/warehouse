@@ -99,7 +99,11 @@ test("BOM version pinning, reserve and issue, second-user receipts, partial retu
         call("/master/" + kind, "POST", { code, name: code, data, parentId }),
       );
     const unit = await add("units", "PCS");
-    const type = await add("partTypes", "BAT", { unitId: unit.id });
+    const type = await add("partTypes", "BAT", {
+      unitId: unit.id,
+      serialTracking: true,
+      minLineStock: 5,
+    });
     const supplier = await add("suppliers", "SUP-A");
     const sku = await add("skus", "BAT-01", {
       partTypeId: type.id,
@@ -276,6 +280,20 @@ test("BOM version pinning, reserve and issue, second-user receipts, partial retu
     );
     assert.equal((await call("/handover/deliveries/export")).data.count, 1);
     const delivery = "/handover/deliveries/" + issued.delivery.id;
+    const exportDocument = await success(call(delivery + "/export"), 200);
+    assert.equal(exportDocument.delivery.code, issued.delivery.code);
+    assert.equal(exportDocument.origin, warehouse.name);
+    assert.equal(exportDocument.destination, line.name);
+    assert.ok(exportDocument.issuer);
+    assert.equal(exportDocument.items[0].issued, "8");
+    assert.equal(
+      (await call(delivery + "/export", "GET", undefined, receiver)).status,
+      403,
+    );
+    assert.equal(
+      (await call(delivery + "/export", "GET", undefined, outsider)).status,
+      403,
+    );
     const item = (await call(path)).data.custody[0];
     assert.equal(item.transit, "8");
     const cartons = "/inventory/carton-stock";
@@ -288,6 +306,25 @@ test("BOM version pinning, reserve and issue, second-user receipts, partial retu
     assert.equal(inTransit.data[0].stockSource, "custody");
     assert.equal(inTransit.data[0].lineName, line.name);
     assert.equal((await call(cartons + productionPath)).data.count, 0);
+    const summaryPath = "/inventory/stock-summary?warehouseId=" + warehouse.id;
+    const shipmentSummary = await success(call(summaryPath), 200);
+    const issuedPart = shipmentSummary.parts.find(
+      (part) => part.id === type.id,
+    );
+    assert.equal(issuedPart.transit, "8");
+    assert.equal(issuedPart.line, "0");
+    assert.equal(issuedPart.low, true);
+    assert.equal(
+      shipmentSummary.suppliers.find((row) => row.id === supplier.id).cartons,
+      1,
+    );
+    assert.deepEqual(
+      await success(
+        call(summaryPath, "GET", undefined, outsideStockViewer),
+        200,
+      ),
+      { parts: [], suppliers: [] },
+    );
     assert.equal((await call(cartons + "?account=invalid")).status, 400);
     assert.equal(
       (await call(cartons + transitPath, "GET", undefined, outsideStockViewer))
@@ -372,6 +409,12 @@ test("BOM version pinning, reserve and issue, second-user receipts, partial retu
     assert.deepEqual(pairs.map((row) => row.status).sort(), [200, 201]);
     assert.equal(pairs[0].data.documentId, pairs[1].data.documentId);
     assert.equal(pairs[0].data.delivery.status, "partial");
+    const receivedPart = (await success(call(summaryPath), 200)).parts.find(
+      (part) => part.id === type.id,
+    );
+    assert.equal(receivedPart.transit, "3");
+    assert.equal(receivedPart.line, "5");
+    assert.equal(receivedPart.low, false);
     assert.equal(
       (await receive(accepted, receiver, "separate-attempt")).status,
       409,
