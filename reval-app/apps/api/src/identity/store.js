@@ -46,6 +46,20 @@ export async function initializeIdentity(store, env) {
       },
     })),
   );
+  const adminRole = defaultRoles.find((role) => role._id === "superadmin");
+  await store.roles.updateOne(
+    { _id: "superadmin" },
+    {
+      $addToSet: {
+        permissions: {
+          $each:
+            adminRole?.permissions.filter((key) =>
+              key.startsWith("distribution:"),
+            ) ?? [],
+        },
+      },
+    },
+  );
   if (
     await store.users.findOne(
       { roleId: "superadmin" },

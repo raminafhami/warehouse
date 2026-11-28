@@ -20,7 +20,7 @@ const tabs = {
   placement: "جانمایی انبار",
 };
 const statuses = { open: "باز", closed: "بسته", placed: "جانمایی‌شده" };
-/** @typedef {{id:string,code:string,modelName:string,colorName:string,capacity:number,version:number,members:{unitId:string,unitCode:string,numbers:string[]}[],status:keyof typeof statuses,labelVersion?:number,locationName?:string}} Carton */
+/** @typedef {{id:string,code:string,modelName:string,colorName:string,capacity:number,version:number,members:{unitId:string,unitCode:string,numbers:string[]}[],status:keyof typeof statuses,labelVersion?:number,locationName?:string,allocatedCount?:number}} Carton */
 /** @typedef {{id:string,name:string}} Option */
 
 /** @param {{done:(id:string)=>void,close:()=>void}} props */
@@ -247,6 +247,7 @@ export function FinishedPage({ canCreate }) {
                     <th>کارتن</th>
                     <th>مدل و رنگ</th>
                     <th>تعداد</th>
+                    {tab === "stock" && <th>آزاد / تخصیص‌یافته</th>}
                     <th>وضعیت</th>
                     <th>موقعیت</th>
                   </tr>
@@ -265,6 +266,12 @@ export function FinishedPage({ canCreate }) {
                       <td>
                         {row.members.length} / {row.capacity}
                       </td>
+                      {tab === "stock" && (
+                        <td>
+                          {row.members.length - (row.allocatedCount ?? 0)} /{" "}
+                          {row.allocatedCount ?? 0}
+                        </td>
+                      )}
                       <td>{statuses[row.status]}</td>
                       <td>{row.locationName ?? "—"}</td>
                     </tr>

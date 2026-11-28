@@ -13,6 +13,7 @@ export const modules = {
   stageQc: "کیفیت مرحله‌ای",
   defects: "مرجوعی‌ها",
   finished: "انبار محصول",
+  distribution: "توزیع",
   reports: "گزارشات",
   master: "اطلاعات پایه",
   users: "کاربران و دسترسی",

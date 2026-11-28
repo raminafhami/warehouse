@@ -3,6 +3,7 @@ import { badInput, objectId } from "../identity/validation.js";
 import { filterSearch, scopeQuery } from "../inventory/queries.js";
 import { amountText, minor } from "../inventory/amounts.js";
 import { dayBucket, dayWindow } from "./calendar.js";
+import { distributionStatuses, stockMembers } from "../finished/store.js";
 
 /** @typedef {ReturnType<typeof import("../assembly/store.js").assemblyStore>} Store */
 /** @typedef {import("../identity/permissions.js").Grant} Grant */
@@ -50,6 +51,13 @@ function views(store, grant, filter) {
   const line = filter.lineId ? { "scope.lineId": filter.lineId } : {};
   const unsupportedLine = filter.lineId ? { _id: { $exists: false } } : {};
   const unitScope = { $and: [scope, line] };
+  const distributionScope = {
+    $match: {
+      $and: [scope, unsupportedLine],
+      status: { $in: distributionStatuses },
+    },
+  };
+  const deliveredScope = { $match: { status: "delivered" } };
   const unitJoin = [
     { $set: { unitKey: { $toObjectId: "$unitId" } } },
     {
@@ -288,6 +296,7 @@ function views(store, grant, filter) {
       collection: store.finishedCartons,
       pipeline: [
         { $match: { $and: [scope, unsupportedLine] } },
+        { $set: { members: stockMembers } },
         { $set: { units: { $size: "$members" } } },
       ],
       date: "at",
@@ -302,6 +311,111 @@ function views(store, grant, filter) {
         at: "تاریخ",
       },
       search: ["code", "modelName", "members.numbers", "locationName"],
+    },
+    distribution: {
+      collection: store.distributionOrders,
+      pipeline: [distributionScope],
+      date: "at",
+      columns: {
+        code: "سفارش",
+        dealerName: "فروشنده",
+        modelName: "مدل",
+        quantity: "تعداد",
+        status: "وضعیت",
+        exitCode: "سند خروج",
+        shippedAt: "ارسال",
+        "delivery.receiver": "تحویل‌گیرنده",
+        "delivery.at": "تحویل",
+      },
+      search: [
+        "code",
+        "dealerName",
+        "modelName",
+        "exitCode",
+        "members.numbers",
+        "delivery.receiver",
+      ],
+    },
+    "distribution-delivered": {
+      collection: store.distributionOrders,
+      pipeline: [
+        distributionScope,
+        deliveredScope,
+        ...(filter.window
+          ? [{ $match: { "delivery.at": filter.window } }]
+          : []),
+        {
+          $group: {
+            _id: { id: "$dealerId", name: "$dealerName" },
+            quantity: { $sum: "$quantity" },
+          },
+        },
+        { $set: { dealerName: "$_id.name" } },
+      ],
+      date: null,
+      columns: { dealerName: "فروشنده", quantity: "تعداد" },
+      search: ["dealerName"],
+    },
+    "distribution-imei": {
+      collection: store.distributionOrders,
+      pipeline: [
+        distributionScope,
+        deliveredScope,
+        { $unwind: "$members" },
+        { $set: { imei: { $first: "$members.numbers" } } },
+      ],
+      date: "delivery.at",
+      columns: {
+        dealerName: "فروشنده",
+        imei: "IMEI",
+        code: "سفارش",
+        "delivery.at": "تحویل",
+      },
+      search: ["dealerName", "members.numbers", "code"],
+    },
+    "distribution-history": {
+      collection: store.distributionOrders,
+      pipeline: [
+        distributionScope,
+        { $match: { shippedAt: { $exists: true } } },
+        { $set: { actorKey: { $toObjectId: { $last: "$scans.actorId" } } } },
+        {
+          $lookup: {
+            from: "reval_users",
+            localField: "actorKey",
+            foreignField: "_id",
+            pipeline: [{ $project: { name: 1 } }],
+            as: "actor",
+          },
+        },
+        { $unwind: "$members" },
+        {
+          $set: {
+            actorName: { $first: "$actor.name" },
+            imei: { $first: "$members.numbers" },
+          },
+        },
+      ],
+      date: "shippedAt",
+      columns: {
+        shippedAt: "زمان",
+        imei: "IMEI",
+        exitCode: "سند",
+        dealerName: "مقصد",
+        actorName: "کاربر",
+      },
+      search: ["exitCode", "members.numbers", "dealerName", "actorName"],
+    },
+    "distribution-status": {
+      collection: store.distributionOrders,
+      pipeline: [
+        distributionScope,
+        { $group: { _id: "$status", quantity: { $sum: 1 } } },
+        { $set: { status: "$_id" } },
+      ],
+      date: null,
+      columns: { status: "وضعیت", quantity: "تعداد سفارش" },
+      search: ["status"],
     },
     returns: {
       collection: store.returns,
@@ -352,6 +466,11 @@ export const reportIds = [
   "defects",
   "returns",
   "finished",
+  "distribution",
+  "distribution-delivered",
+  "distribution-imei",
+  "distribution-history",
+  "distribution-status",
 ];
 /** @param {Store} store @param {Grant} grant @param {Filters} filter @param {string} kind @param {number} skip @param {number} size */
 export function reportCursor(store, grant, filter, kind, skip, size) {
@@ -383,7 +502,7 @@ export function reportCursor(store, grant, filter, kind, skip, size) {
     skip,
     size,
     total: "total" in source ? source.total : null,
-    dated: !!source.date,
+    dated: !!source.date || kind === "distribution-delivered",
   };
 }
 
@@ -879,6 +998,7 @@ function finishedStockCount(store, grant, lineId) {
   /** @type {Doc[]} */
   const pipeline = [
     { $match: { $and: [scopeQuery(grant), { status: "placed" }] } },
+    { $set: { members: stockMembers } },
   ];
   if (lineId) {
     pipeline.push(

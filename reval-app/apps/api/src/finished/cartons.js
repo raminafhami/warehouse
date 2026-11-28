@@ -100,6 +100,8 @@ export async function changeCarton(
   const change = { $set: patch, $inc: { version: 1 } };
   if (action === "place") {
     if (carton.status === "open") throw conflict("ابتدا کارتن را ببندید.");
+    if (carton.dispatchedUnitIds?.length === carton.members.length)
+      throw conflict("گوشی‌های این کارتن از انبار خارج شده‌اند.");
     const location = await activeReference(
       store.catalog,
       "locations",

@@ -2,7 +2,7 @@ import express from "express";
 import { Decimal128 } from "mongodb";
 import { catalogStore } from "../catalog/store.js";
 import { idText } from "../catalog/validation.js";
-import { finishedCollections } from "../finished/store.js";
+import { finishedCollections, stockMembers } from "../finished/store.js";
 import { ApiError } from "../http-error.js";
 import { publicCustody } from "../handover/store.js";
 import { appendAudit } from "../identity/audit.js";
@@ -361,11 +361,12 @@ export function inventoryRouter(identity, authenticate, event) {
           },
         ]
       : [
+          { $match: { status: "placed", ...scope } },
+          { $set: { members: stockMembers } },
           {
             $match: {
               $and: [
-                scope,
-                { status: "placed" },
+                { "members.0": { $exists: true } },
                 warehouseId ? { "scope.warehouseId": warehouseId } : {},
                 q
                   ? {

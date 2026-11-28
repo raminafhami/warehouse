@@ -5,6 +5,7 @@ import { shipmentsRouter } from "../shipments/routes.js";
 import { inventoryRouter } from "../inventory/routes.js";
 import { insightsRouter } from "../insights/routes.js";
 import { finishedRouter, qualityRouter } from "../finished/routes.js";
+import { distributionRouter } from "../finished/distribution-routes.js";
 import { defectsRouter } from "../defects/routes.js";
 import { assemblyRouter } from "../assembly/routes.js";
 import { basketRouter } from "../basket/routes.js";
@@ -582,6 +583,7 @@ export function identityRouter(
   router.use("/defects", defectsRouter(store, authenticate, event));
   router.use("/final-qc", qualityRouter(store, authenticate, event));
   router.use("/finished", finishedRouter(store, authenticate, event));
+  router.use("/distribution", distributionRouter(store, authenticate, event));
   router.use("/", insightsRouter(store, authenticate));
 
   /** @type {import("express").ErrorRequestHandler} */

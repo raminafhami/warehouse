@@ -30,6 +30,11 @@ const reportLabels = {
   defects: "پرونده‌های خرابی",
   returns: "مرجوعی تأمین‌کننده",
   finished: "انبار محصول",
+  distribution: "گزارش ارسال به فروشندگان",
+  "distribution-delivered": "تعداد گوشی‌های تحویل‌شده",
+  "distribution-imei": "فهرست IMEIهای هر فروشنده",
+  "distribution-history": "تاریخچه توزیع",
+  "distribution-status": "وضعیت سفارش‌های ارسال",
 };
 const traceLabels = {
   units: "گوشی و IMEI",
@@ -58,6 +63,9 @@ const statuses = {
   used: "مصرف‌شده",
   installed: "نصب‌شده",
   allocated: "تخصیص‌یافته",
+  requested: "در انتظار تخصیص",
+  shipped: "ارسال‌شده",
+  delivered: "تحویل‌شده",
   defective: "معیوب",
   defect_store: "قرنطینهٔ معیوبی",
   supplier_return: "تحویل تأمین‌کننده",
@@ -278,7 +286,9 @@ export function ReportsPage() {
               ·{" "}
               {data.dated
                 ? periods[/** @type {keyof typeof periods} */ (period)]
-                : "ماندهٔ کنونی"}
+                : kind === "distribution-status"
+                  ? "همهٔ وضعیت‌ها"
+                  : "ماندهٔ کنونی"}
               {query && " · جست‌وجو " + query} · صفحهٔ{" "}
               {(page + 1).toLocaleString("fa-IR")} ·{" "}
               {data.count.toLocaleString("fa-IR")} ردیف
@@ -518,6 +528,18 @@ export function TracePage({ demo }) {
 }
 
 const sections = {
+  distribution: [
+    "توزیع و تحویل",
+    {
+      code: "سفارش",
+      dealerName: "فروشنده",
+      status: "وضعیت",
+      exitCode: "سند خروج",
+      shippedAt: "ارسال",
+      receiver: "تحویل‌گیرنده",
+      deliveredAt: "زمان تحویل",
+    },
+  ],
   units: [
     "گوشی‌ها",
     {

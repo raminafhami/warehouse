@@ -107,6 +107,12 @@ const navigation = [
         label: "انبار محصول",
         permission: "finished:view",
       },
+      {
+        icon: "shipments",
+        to: "/distribution",
+        label: "توزیع",
+        permission: "distribution:view",
+      },
     ],
   },
   {

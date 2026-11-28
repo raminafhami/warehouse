@@ -82,8 +82,20 @@ function unitMode(store, grant, mode) {
           from: store.finishedCartons.collectionName,
           localField: "unitKey",
           foreignField: "members.unitId",
+          let: { unit: "$unitKey" },
           pipeline: [
             { $match: { status: "placed", ...scopeQuery(grant) } },
+            {
+              $match: {
+                $expr: {
+                  $not: [
+                    {
+                      $in: ["$$unit", { $ifNull: ["$dispatchedUnitIds", []] }],
+                    },
+                  ],
+                },
+              },
+            },
             { $limit: 1 },
             { $project: { _id: 1 } },
           ],
@@ -607,6 +619,24 @@ export async function traceDetail(store, grant, kind, value) {
   const users = await identityStore(store.database)
     .users.find({ _id: { $in: actorIds } }, { projection: { name: 1 } })
     .toArray();
+  const distribution = await store.distributionOrders
+    .find({
+      ...scope,
+      $and: [{ "members.unitId": { $in: unitIds } }],
+    })
+    .project({
+      code: 1,
+      status: 1,
+      dealerName: 1,
+      exitCode: 1,
+      shippedAt: 1,
+      "delivery.receiver": 1,
+      "delivery.at": 1,
+      at: 1,
+    })
+    .sort({ at: 1 })
+    .limit(limit)
+    .toArray();
   return {
     actors: Object.fromEntries(users.map((row) => [String(row._id), row.name])),
     history: history.map(publicRow),
@@ -628,6 +658,12 @@ export async function traceDetail(store, grant, kind, value) {
     results: results.map(publicRow),
     finalChecks: finalChecks.map(publicRow),
     finished: master.map(publicRow),
+    distribution: distribution.map(({ _id, delivery, ...row }) => ({
+      ...row,
+      id: String(_id),
+      receiver: delivery?.receiver,
+      deliveredAt: delivery?.at,
+    })),
     material: visibleCartons.map((row) => ({
       ...publicRow(row),
       quantity: row.quantity.toString(),

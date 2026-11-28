@@ -20,6 +20,7 @@ import {
   qualityActions,
   qualityDetail,
 } from "./quality.js";
+import { stockMembers } from "./store.js";
 
 /** @typedef {import("../identity/commands.js").Identity} Identity */
 /** @typedef {import("../identity/commands.js").Actor} Actor */
@@ -326,6 +327,66 @@ export function finishedRouter(identity, authenticate, audit) {
           : {},
       ],
     };
+    if (req.query.tab === "stock") {
+      const [stock] = await store.finishedCartons
+        .aggregate([
+          { $match: { status: "placed", ...scopeQuery(actor.grant) } },
+          { $set: { members: stockMembers } },
+          { $match: { ...filter, "members.0": { $exists: true } } },
+          {
+            $facet: {
+              rows: [
+                { $sort: { _id: -1 } },
+                { $skip: skip },
+                { $limit: size },
+                {
+                  $set: {
+                    unitIds: {
+                      $map: {
+                        input: "$members.unitId",
+                        as: "id",
+                        in: { $toObjectId: "$$id" },
+                      },
+                    },
+                  },
+                },
+                {
+                  $lookup: {
+                    from: store.final.collectionName,
+                    localField: "unitIds",
+                    foreignField: "_id",
+                    pipeline: [
+                      { $match: { distributionOrderId: { $exists: true } } },
+                      { $count: "value" },
+                    ],
+                    as: "allocation",
+                  },
+                },
+                {
+                  $set: {
+                    allocatedCount: {
+                      $ifNull: [{ $first: "$allocation.value" }, 0],
+                    },
+                  },
+                },
+                { $unset: ["unitIds", "allocation"] },
+              ],
+              count: [{ $count: "value" }],
+            },
+          },
+        ])
+        .toArray();
+      reply(res, {
+        items: stock.rows.map(publicRow),
+        count: stock.count[0]?.value ?? 0,
+        canPrint:
+          stock.rows.length > 0 &&
+          stock.rows.every((/** @type {import("./store.js").Carton} */ row) =>
+            hasPermission(actor.grant, "finished:pdf", row.scope),
+          ),
+      });
+      return;
+    }
     const [rows, count] = await Promise.all([
       store.finishedCartons
         .find(filter)

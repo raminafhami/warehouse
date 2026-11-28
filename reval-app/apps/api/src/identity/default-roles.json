@@ -135,6 +135,12 @@
       "finished:pdf",
       "finished:settings",
       "finished:users",
+      "distribution:view",
+      "distribution:create",
+      "distribution:edit",
+      "distribution:transfer",
+      "distribution:scan",
+      "distribution:approve",
       "reports:view",
       "reports:create",
       "reports:edit",
@@ -577,6 +583,21 @@
       "finished:transfer",
       "finished:report",
       "finished:pdf"
+    ],
+    "builtIn": true
+  },
+  {
+    "_id": "distributionOfficer",
+    "name": "مسئول توزیع",
+    "permissions": [
+      "dashboard:view",
+      "trace:view",
+      "distribution:view",
+      "distribution:create",
+      "distribution:edit",
+      "distribution:transfer",
+      "distribution:scan",
+      "distribution:approve"
     ],
     "builtIn": true
   },

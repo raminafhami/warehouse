@@ -14,7 +14,7 @@ import {
 } from "./pages/InsightsPages.jsx";
 import { DashboardPage } from "./pages/DashboardPage.jsx";
 import { StageQcPage } from "./pages/StageQcPage.jsx";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ReferenceDataPage } from "./pages/ReferenceDataPage.jsx";
 import { AccessPage } from "./pages/AccessPage.jsx";
@@ -39,6 +39,7 @@ import { AppShell, landingPage } from "./components/AppShell.jsx";
 
 /** @typedef {import("./request/identity.js").Profile} Profile */
 const demoRoles = /** @type {{id:string,name:string,pages:string[]}[]} */ ([]);
+const DistributionPage = lazy(() => import("./pages/DistributionPage.jsx"));
 
 /** @param {{roleId:string,onClose:()=>void}} props */
 function DemoRolePreview({ roleId, onClose }) {
@@ -438,6 +439,22 @@ export function App() {
               <FinalQualityDetail key={pathname} />
             ) : (
               <Navigate to="/account" replace />
+            )
+          }
+        />
+        <Route
+          path="/distribution"
+          element={
+            profile.permissions.includes("distribution:view") ? (
+              <Suspense fallback={<p role="status">در حال بارگذاری توزیع…</p>}>
+                <DistributionPage
+                  canCreate={profile.permissions.includes(
+                    "distribution:create",
+                  )}
+                />
+              </Suspense>
+            ) : (
+              <Navigate to={defaultPage} replace />
             )
           }
         />

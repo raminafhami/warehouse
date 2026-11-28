@@ -1885,6 +1885,223 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
       db: database,
     });
     assert.equal((await entry(assembler, station2.id)).status, 409);
+
+    const distribution = "/distribution";
+    const distributor = await actor("distributor", "distributionOfficer", {
+      warehouseId: outputWarehouse.id,
+    });
+    const outsideDistributor = await actor(
+      "other-distributor",
+      "distributionOfficer",
+      {
+        lineId: otherLine.id,
+      },
+    );
+    const dispatch = (path, body, key = secret(), cookie = distributor) =>
+      call(
+        distribution + path,
+        body === undefined ? "GET" : "POST",
+        body,
+        cookie,
+        key,
+      );
+    const dealer = await success(
+      dispatch("/dealers", {
+        warehouseId: outputWarehouse.id,
+        name: "نمایندگی آزمون",
+        phone: "02100000000",
+      }),
+    );
+    const orderInput = {
+      warehouseId: outputWarehouse.id,
+      dealerId: dealer.id,
+      modelId: model.id,
+      quantity: 2,
+    };
+    const firstOrder = await success(dispatch("/orders", orderInput));
+    const secondOrder = await success(dispatch("/orders", orderInput));
+    const orderPath = "/orders/" + firstOrder.id;
+    const secondOrderPath = "/orders/" + secondOrder.id;
+    assert.equal(
+      (await dispatch(orderPath, undefined, secret(), outsideDistributor))
+        .status,
+      403,
+    );
+    assert.equal(
+      (
+        await success(
+          dispatch("/orders", undefined, secret(), outsideDistributor),
+          200,
+        )
+      ).count,
+      0,
+    );
+    const free = await success(dispatch(orderPath + "/available"), 200);
+    assert.equal(free.count, main.members.length);
+    const [box1, box2] = main.members;
+    const selections = {
+      version: firstOrder.version,
+      unitIds: [box1.unitId, box2.unitId],
+    };
+    assert.equal(
+      (
+        await dispatch(orderPath + "/allocate", {
+          ...selections,
+          unitIds: [box1.unitId],
+        })
+      ).status,
+      409,
+    );
+    assert.equal(
+      (
+        await dispatch(orderPath + "/allocate", {
+          ...selections,
+          unitIds: [box1.unitId, box1.unitId],
+        })
+      ).status,
+      400,
+    );
+    const allocationAttempts = await Promise.all([
+      dispatch(orderPath + "/allocate", selections),
+      dispatch(secondOrderPath + "/allocate", {
+        ...selections,
+        version: secondOrder.version,
+      }),
+    ]);
+    assert.deepEqual(
+      allocationAttempts.map((row) => row.status).sort(),
+      [201, 409],
+    );
+    const allocatedOrder = allocationAttempts.find(
+      (row) => row.status === 201,
+    ).data;
+    const activePath = "/orders/" + allocatedOrder.id;
+    assert.equal(allocatedOrder.status, "allocated");
+    const allocatedStock = await success(call(cartons + "?tab=stock"), 200);
+    assert.equal(
+      allocatedStock.items.find((row) => row.id === main.id).allocatedCount,
+      2,
+    );
+    assert.equal(
+      (await insights("/dashboard")).finishedStock,
+      main.members.length,
+    );
+    assert.equal(
+      (
+        await dispatch(activePath + "/deliver", {
+          version: allocatedOrder.version,
+          receiver: "گیرنده",
+        })
+      ).status,
+      409,
+    );
+    assert.equal(
+      (
+        await dispatch(activePath + "/scan", {
+          version: allocatedOrder.version,
+          code: badColor.number,
+        })
+      ).status,
+      409,
+    );
+    const partial = await success(
+      dispatch(activePath + "/scan", {
+        version: allocatedOrder.version,
+        code: box1.numbers[0],
+      }),
+    );
+    assert.equal(partial.status, "allocated");
+    assert.equal(partial.scans[0].unitIds.length, 1);
+    assert.equal(
+      (
+        await dispatch(activePath + "/scan", {
+          version: partial.version,
+          code: box1.numbers[0],
+        })
+      ).status,
+      409,
+    );
+    const scanKey = secret();
+    const shipmentBody = { version: partial.version, code: main.code };
+    const sent = await success(
+      dispatch(activePath + "/scan", shipmentBody, scanKey),
+    );
+    assert.equal(sent.status, "shipped");
+    assert.match(sent.exitCode, /^EXT-/);
+    assert.equal(
+      (
+        await success(
+          dispatch(activePath + "/scan", shipmentBody, scanKey),
+          200,
+        )
+      ).exitCode,
+      sent.exitCode,
+    );
+    const remaining = await success(call(cartons + "?tab=stock"), 200);
+    assert.equal(
+      remaining.items.find((row) => row.id === main.id).members.length,
+      main.members.length - 2,
+    );
+    assert.equal(
+      (
+        await success(
+          call(cartons + "?tab=stock&by=imei&q=" + box1.numbers[0]),
+          200,
+        )
+      ).count,
+      0,
+    );
+    assert.equal(
+      (await insights("/dashboard")).finishedStock,
+      main.members.length - 2,
+    );
+    const deliveredOrder = await success(
+      dispatch(activePath + "/deliver", {
+        version: sent.version,
+        receiver: "گیرندهٔ آزمون",
+        carrier: "حامل",
+      }),
+    );
+    assert.equal(deliveredOrder.status, "delivered");
+    assert.equal(
+      (
+        await dispatch(activePath + "/deliver", {
+          version: deliveredOrder.version,
+          receiver: "گیرنده",
+        })
+      ).status,
+      409,
+    );
+    const dispatchReport = await insights(
+      "/reports?kind=distribution&q=" + sent.exitCode,
+    );
+    assert.equal(dispatchReport.count, 1);
+    assert.ok(dispatchReport.items[0].includes("گیرندهٔ آزمون"));
+    const deliveredReport = await insights(
+      "/reports?kind=distribution-delivered&period=1",
+    );
+    assert.deepEqual(deliveredReport.items, [[dealer.name, "2"]]);
+    const imeiReport = await insights(
+      "/reports?kind=distribution-imei&q=" + box1.numbers[0],
+    );
+    assert.deepEqual(imeiReport.items[0].slice(0, 3), [
+      dealer.name,
+      box1.numbers[0],
+      allocatedOrder.code,
+    ]);
+    const historyReport = await insights(
+      "/reports?kind=distribution-history&q=" + sent.exitCode,
+    );
+    assert.equal(historyReport.count, 2);
+    assert.ok(historyReport.items.every((row) => row.includes(dealer.name)));
+    const statusReport = await insights("/reports?kind=distribution-status");
+    assert.deepEqual(statusReport.items, [
+      ["requested", "1"],
+      ["delivered", "1"],
+    ]);
+    const outgoingTrace = await insights("/trace/units/" + box1.unitId);
+    assert.equal(outgoingTrace.distribution[0].exitCode, sent.exitCode);
+    assert.equal(outgoingTrace.distribution[0].receiver, "گیرندهٔ آزمون");
   } finally {
     await new Promise((resolve) => server.close(resolve));
     try {

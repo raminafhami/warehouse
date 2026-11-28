@@ -60,7 +60,12 @@ test("identity, password rotation, scoped access, audit and session lifecycle", 
       REVAL_ADMIN_USERNAME: "bootstrap",
       REVAL_ADMIN_PASSWORD: initial,
     });
-    assert.equal(await store.roles.countDocuments(), 20);
+    assert.equal(await store.roles.countDocuments(), 21);
+    assert.ok(
+      (
+        await store.roles.findOne({ _id: "distributionOfficer" })
+      ).permissions.includes("distribution:approve"),
+    );
     async function call(
       path,
       {
