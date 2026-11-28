@@ -13,6 +13,49 @@ function cell(value) {
   return normalized.replace(/[\s-]/g, "").slice(0, 16);
 }
 
+/** @param {{row:number,cells:string[]}[]} rows @param {number} [slots] */
+export function previewImportRows(rows, slots) {
+  return rows.map((row) => ({
+    ...row,
+    valid:
+      (slots
+        ? row.cells.length === slots
+        : [1, 2].includes(row.cells.length)) &&
+      new Set(row.cells).size === row.cells.length &&
+      row.cells.every(validImei),
+  }));
+}
+
+/** @param {string} value */
+function validImei(value) {
+  if (!/^\d{15}$/.test(value)) return false;
+  let sum = 0;
+  for (const [index, digit] of Array.from(value).entries()) {
+    const weighted = Number(digit) * (index % 2 === 0 ? 1 : 2);
+    sum += weighted > 9 ? weighted - 9 : weighted;
+  }
+  return sum % 10 === 0;
+}
+
+/** @param {string} line */
+function splitDelimitedRow(line) {
+  const cells = [];
+  let quoted = false;
+  let start = 0;
+  for (let index = 0; index < line.length; index++) {
+    const char = line[index];
+    if (char === '"') {
+      if (quoted && line[index + 1] === '"') index++;
+      else quoted = !quoted;
+    } else if (!quoted && ",;،\t".includes(char)) {
+      cells.push(line.slice(start, index));
+      start = index + 1;
+    }
+  }
+  cells.push(line.slice(start));
+  return cells;
+}
+
 /** @param {string} value */
 export function parseTextRows(value) {
   return mapRows(
@@ -20,7 +63,7 @@ export function parseTextRows(value) {
       .replace(/^\uFEFF/, "")
       .split(/\r\n|[\n\r]/)
       .map((line) => {
-        if (/[,;،\t]/.test(line)) return line.split(/[,;،\t]/);
+        if (/[,;،\t]/.test(line)) return splitDelimitedRow(line);
         const tokens = digits(line.trim()).split(/\s+/);
         return tokens.length > 1 &&
           tokens.some((token) => /^\d{15}$/.test(token))

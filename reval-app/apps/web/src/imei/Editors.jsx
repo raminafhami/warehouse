@@ -3,51 +3,77 @@ import { errorMessage } from "../request/identity.js";
 import { useCommand } from "../request/useCommand.js";
 import { errorLabels } from "./api.js";
 import { ImeiDialog } from "./Dialog.jsx";
-import { parseTextRows, readImportFile } from "./importFile.js";
+import {
+  parseTextRows,
+  previewImportRows,
+  readImportFile,
+} from "./importFile.js";
 
 /** @param {{options:import("./api.js").Options,close:()=>void,updated:()=>void}} props */
 export function ImportEditor({ options, close, updated }) {
   const command = useCommand();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [modelId, setModelId] = useState("");
+  const [pasted, setPasted] = useState("");
+  const [page, setPage] = useState(0);
+  const [file, setFile] = useState(
+    /** @type {{name:string, rows:ReturnType<typeof parseTextRows>} | null} */ (
+      null
+    ),
+  );
+  const [reading, setReading] = useState(false);
   const [report, setReport] = useState(
     /** @type {import("./api.js").ImportReport|null} */ (null),
   );
+  const rows = file?.rows ?? parseTextRows(pasted);
+  const model = options.models.find((entry) => entry.id === modelId);
+  const preview = previewImportRows(rows, model?.imeiSlots);
+  const validCount = preview.filter((row) => row.valid).length;
+  const pageCount = Math.ceil(preview.length / 5);
+
+  /** @param {import("react").ChangeEvent<HTMLInputElement>} event */
+  async function chooseFile(event) {
+    const input = event.currentTarget;
+    const selected = input.files?.[0];
+    input.value = "";
+    if (!selected) return;
+    setReading(true);
+    setFile(null);
+    setError("");
+    setPage(0);
+    try {
+      const imported = await readImportFile(selected);
+      if (!imported.length || imported.length > 1000) {
+        setError("هر بار بین ۱ و ۱۰۰۰ ردیف IMEI وارد کنید.");
+        return;
+      }
+      setFile({ name: selected.name, rows: imported });
+    } catch (cause) {
+      setError(
+        cause instanceof Error && /^[\u0600-\u06ff]/.test(cause.message)
+          ? cause.message
+          : "فایل خوانده نشد. قالب و شیت اول را بررسی کنید.",
+      );
+    } finally {
+      setReading(false);
+    }
+  }
   /** @param {import("react").FormEvent<HTMLFormElement>} event */
   async function save(event) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const file = form.get("file");
-    const pasted = String(form.get("rows") ?? "");
-    const selected = file instanceof File && file.size ? file : null;
+    if (reading || busy) return;
     setBusy(true);
     setError("");
     try {
-      if (selected && pasted.trim()) {
-        setError("فایل یا متن را انتخاب کنید.");
-        return;
-      }
-      let rows;
-      try {
-        rows = selected
-          ? await readImportFile(selected)
-          : parseTextRows(pasted);
-      } catch (cause) {
-        setError(
-          cause instanceof Error && /^[\u0600-\u06ff]/.test(cause.message)
-            ? cause.message
-            : "فایل خوانده نشد. قالب و شیت اول را بررسی کنید.",
-        );
-        return;
-      }
       if (!rows.length || rows.length > 1000) {
         setError("هر بار بین ۱ و ۱۰۰۰ ردیف IMEI وارد کنید.");
         return;
       }
       /** @type {import("./api.js").ImportReport} */
       const result = await command("/imei/imports", {
-        modelId: form.get("modelId"),
-        source: selected?.name ?? "ورود دستی",
+        modelId,
+        source: file?.name ?? "ورود دستی",
         rows,
       });
       setReport(result);
@@ -59,7 +85,11 @@ export function ImportEditor({ options, close, updated }) {
     }
   }
   return (
-    <ImeiDialog title="بارگذاری فهرست IMEI مجاز" onClose={close} busy={busy}>
+    <ImeiDialog
+      title="بارگذاری فهرست IMEI مجاز"
+      onClose={close}
+      busy={busy || reading}
+    >
       {report ? (
         <>
           <ImportReport report={report} />
@@ -69,7 +99,12 @@ export function ImportEditor({ options, close, updated }) {
         <form onSubmit={save}>
           <label>
             مدل گوشی
-            <select name="modelId" required defaultValue="">
+            <select
+              name="modelId"
+              required
+              value={modelId}
+              onChange={(event) => setModelId(event.target.value)}
+            >
               <option value="">انتخاب مدل</option>
               {options.models.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -80,22 +115,120 @@ export function ImportEditor({ options, close, updated }) {
           </label>
           <label>
             فایل فهرست
-            <input name="file" type="file" accept=".xlsx,.csv,.txt" />
+            <input
+              name="file"
+              type="file"
+              accept=".xlsx,.csv,.txt"
+              onChange={(event) => void chooseFile(event)}
+              disabled={reading || busy}
+            />
           </label>
-          <label>
-            یا فهرست را وارد کنید
-            <textarea name="rows" rows={6} maxLength={85000} dir="ltr" />
-          </label>
+          {reading && <p role="status">در حال خواندن…</p>}
+          {file ? (
+            <div className="toolbar">
+              <bdi>{file.name}</bdi>
+              <button
+                type="button"
+                disabled={reading || busy}
+                onClick={() => {
+                  setFile(null);
+                  setPage(0);
+                  setError("");
+                }}
+              >
+                حذف فایل
+              </button>
+            </div>
+          ) : (
+            <label>
+              یا فهرست را وارد کنید
+              <textarea
+                name="rows"
+                rows={5}
+                maxLength={85000}
+                dir="ltr"
+                value={pasted}
+                onChange={(event) => {
+                  setPasted(event.target.value);
+                  setPage(0);
+                  setError("");
+                }}
+              />
+            </label>
+          )}
           <p>
             برای هر گوشی یک ردیف وارد کنید. برای دو شناسه از ویرگول یا دو ستون
             IMEI1 و IMEI2 استفاده کنید. از فایل اکسل شیت اول خوانده می‌شود.
           </p>
           {error && <p role="alert">{error}</p>}
+          {preview.length > 0 && (
+            <section aria-label="پیش‌نمایش IMEI">
+              <p aria-live="polite">
+                پیش‌نمایش: {preview.length.toLocaleString("fa")} ردیف ·{" "}
+                {validCount.toLocaleString("fa")} معتبر (رقم کنترلی Luhn) ·{" "}
+                {(preview.length - validCount).toLocaleString("fa")} نامعتبر
+              </p>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>IMEI1</th>
+                      <th>IMEI2</th>
+                      <th>اعتبار</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.slice(page * 5, page * 5 + 5).map((row) => (
+                      <tr key={row.row}>
+                        <td>
+                          <bdi>{row.cells[0] || "—"}</bdi>
+                        </td>
+                        <td>
+                          <bdi>{row.cells[1] || "—"}</bdi>
+                        </td>
+                        <td>
+                          <span
+                            className={
+                              row.valid ? "badge active" : "badge warn"
+                            }
+                          >
+                            {row.valid ? "معتبر" : "نامعتبر"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {pageCount > 1 && (
+                <div className="pagination">
+                  <button
+                    type="button"
+                    disabled={page === 0}
+                    onClick={() => setPage(page - 1)}
+                  >
+                    قبلی
+                  </button>
+                  <span>
+                    {(page + 1).toLocaleString("fa")} از{" "}
+                    {pageCount.toLocaleString("fa")}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={page + 1 >= pageCount}
+                    onClick={() => setPage(page + 1)}
+                  >
+                    بعدی
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
           <div className="toolbar">
-            <button className="primary" disabled={busy}>
+            <button className="primary" disabled={busy || reading}>
               ثبت فهرست
             </button>
-            <button type="button" onClick={close} disabled={busy}>
+            <button type="button" onClick={close} disabled={busy || reading}>
               انصراف
             </button>
           </div>
