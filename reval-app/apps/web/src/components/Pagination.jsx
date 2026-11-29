@@ -1,6 +1,6 @@
-/** @param {{ page: number, count: number, onPage: (page: number) => void }} props */
-export function Pagination({ page, count, onPage }) {
-  const pages = Math.max(1, Math.ceil(count / 12));
+/** @param {{ page: number, count: number, size?: number, onPage: (page: number) => void }} props */
+export function Pagination({ page, count, size = 12, onPage }) {
+  const pages = Math.max(1, Math.ceil(count / size));
   return (
     <div className="pagination">
       <span>{count.toLocaleString("fa")} نتیجه</span>

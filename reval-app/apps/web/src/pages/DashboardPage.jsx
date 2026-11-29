@@ -57,16 +57,107 @@ function metricCount(value) {
   );
 }
 
-/** @param {{title:string,subtitle?:string,children:import("react").ReactNode}} props */
-export function ChartCard({ title, subtitle, children }) {
+/** @param {{title:string,subtitle?:string,action?:import("react").ReactNode,children:import("react").ReactNode}} props */
+export function ChartCard({ title, subtitle, action, children }) {
   return (
     <section className="panel dashboard-card">
       <header>
-        <h2>{title}</h2>
-        {subtitle && <small>{subtitle}</small>}
+        <div>
+          <h2>{title}</h2>
+          {subtitle && <small>{subtitle}</small>}
+        </div>
+        {action}
       </header>
       <div className="chart-body">{children}</div>
     </section>
+  );
+}
+
+const lineColors = ["#2a78d6", "#f26c35", "#16a875", "#9866bd", "#be8b26"];
+
+/** @param {{rows:{station:string,line:string,count:number}[],lines:string[]}} props */
+function StationChart({ rows, lines }) {
+  if (!rows.length)
+    return <p className="chart-empty">داده‌ای برای ایستگاه‌ها ثبت نشده است.</p>;
+  const series = [...new Set([...lines, ...rows.map((row) => row.line)])];
+  const groups = new Map();
+  for (const { station, line, count } of rows) {
+    const counts = groups.get(station) ?? new Map();
+    counts.set(line, count);
+    groups.set(station, counts);
+  }
+  const columns = [...groups].map(([station, counts]) => ({
+    station,
+    values: series.map((line) => counts.get(line) ?? 0),
+  }));
+  const totals = columns.map(({ values }) =>
+    values.reduce((sum, value) => sum + value, 0),
+  );
+  const peak = Math.max(...totals);
+  const step = Math.max(1, Math.ceil(peak / 4));
+  const max = step * 4;
+  return (
+    <>
+      <ul className="chart-legend station-legend" aria-label="خط‌های تولید">
+        {series.map((line, index) => (
+          <li key={line}>
+            <i
+              style={{ backgroundColor: lineColors[index % lineColors.length] }}
+            />
+            {line}
+          </li>
+        ))}
+      </ul>
+      <div className="station-chart">
+        <div className="station-axis" aria-hidden="true">
+          {[4, 3, 2, 1, 0].map((level) => (
+            <span key={level}>{fa.format(step * level)}</span>
+          ))}
+        </div>
+        <div className="station-chart-scroll">
+          <ul className="station-columns">
+            {columns.map(({ station, values }, index) => {
+              const description = series
+                .map((line, i) => line + " · " + fa.format(values[i]))
+                .join("، ");
+              return (
+                <li
+                  key={station}
+                  tabIndex={0}
+                  title={description}
+                  aria-label={station + "، " + description}
+                  className="station-column"
+                >
+                  <div className="station-stack">
+                    {values.map(
+                      (value, i) =>
+                        value > 0 && (
+                          <span
+                            key={series[i]}
+                            style={{
+                              height: (value / max) * 100 + "%",
+                              backgroundColor:
+                                lineColors[i % lineColors.length],
+                            }}
+                          />
+                        ),
+                    )}
+                    {index === totals.indexOf(peak) && (
+                      <b style={{ bottom: (peak / max) * 100 + "%" }}>
+                        {fa.format(peak)}
+                      </b>
+                    )}
+                  </div>
+                  <span className="station-chart-label" dir="auto">
+                    {station}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -411,13 +502,26 @@ export function DashboardPage({ profile }) {
         <ChartCard
           title="گوشی در هر ایستگاه"
           subtitle="به تفکیک خط تولید · همین حالا"
+          action={
+            can("assembly:view") && (
+              <Link
+                className="dashboard-chart-action"
+                to={destination("/assembly")}
+              >
+                مشاهده خط
+              </Link>
+            )
+          }
         >
-          <ChartBars
+          <StationChart
             rows={data.stations.map((row) => ({
-              label: row._id.station,
-              group: row._id.line,
-              value: row.count,
+              station: row._id.station,
+              line: row._id.line,
+              count: row.count,
             }))}
+            lines={data.lines
+              .filter((row) => !lineId || row.id === lineId)
+              .map((row) => row.name)}
           />
         </ChartCard>
         <ChartCard

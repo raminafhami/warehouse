@@ -2097,6 +2097,45 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
     );
     assert.equal(historyReport.count, 2);
     assert.ok(historyReport.items.every((row) => row.includes(dealer.name)));
+    const filteredHistory =
+      "/reports?kind=distribution-history&q=" + sent.exitCode;
+    const pagedHistory = await insights(filteredHistory + "&size=1&page=1");
+    const printedHistory = await insights(
+      filteredHistory + "&size=1&page=1&print=true",
+    );
+    assert.equal(pagedHistory.items.length, 1);
+    assert.equal(printedHistory.count, 2);
+    assert.deepEqual(printedHistory.columns, historyReport.columns);
+    assert.deepEqual(
+      printedHistory.items.map((row) => row[1]).sort(),
+      historyReport.items.map((row) => row[1]).sort(),
+    );
+    const readOnlyReportRole = await success(
+      call("/roles", "POST", {
+        name: "مشاهدهٔ گزارش بدون چاپ",
+        permissions: ["reports:view"],
+      }),
+    );
+    const reportReader = await actor("report-reader", readOnlyReportRole._id, {
+      warehouseId: outputWarehouse.id,
+    });
+    assert.equal((await insights(filteredHistory, reportReader)).count, 2);
+    assert.equal(
+      (
+        await call(
+          filteredHistory + "&print=true",
+          "GET",
+          undefined,
+          reportReader,
+        )
+      ).status,
+      403,
+    );
+    const outsidePrint = await insights(
+      filteredHistory + "&print=true",
+      officer,
+    );
+    assert.equal(outsidePrint.count, 0);
     const statusReport = await insights("/reports?kind=distribution-status");
     assert.deepEqual(statusReport.items, [
       ["requested", "1"],

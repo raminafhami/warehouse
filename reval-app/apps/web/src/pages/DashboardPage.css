@@ -153,9 +153,103 @@ a.kpi:hover {
 .dashboard-card h2 {
   margin: 0;
 }
+.dashboard-chart-action {
+  color: var(--ink);
+  padding: 5px 8px;
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 700;
+}
+.dashboard-chart-action:hover {
+  text-decoration: underline;
+}
 .dashboard-card small,
 .chart-empty {
   color: var(--muted);
+}
+.station-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+}
+.station-legend li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.station-chart {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  direction: ltr;
+}
+.station-chart-scroll {
+  overflow-x: auto;
+  padding-block-start: 1rem;
+}
+.station-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: end;
+  height: 200px;
+  padding-inline-end: 8px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.station-columns {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(44px, 1fr);
+  min-width: max-content;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    var(--line) 0 1px,
+    transparent 1px 46px
+  );
+  background-repeat: no-repeat;
+  background-size: 100% 185px;
+}
+.station-column {
+  min-width: 0;
+  text-align: center;
+}
+.station-stack {
+  display: flex;
+  flex-direction: column-reverse;
+  position: relative;
+  margin: auto;
+  width: min(24px, 63%);
+  height: 184px;
+}
+.station-stack > span:not(:first-child) {
+  border-bottom: 2px solid white;
+}
+.station-stack > span:last-of-type {
+  border-radius: 4px 4px 0 0;
+}
+.station-stack b {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, -2px);
+  font-size: 11px;
+}
+.station-chart-label {
+  display: block;
+  padding: 6px 3px 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11px;
 }
 .chart-body {
   padding: 14px 16px;

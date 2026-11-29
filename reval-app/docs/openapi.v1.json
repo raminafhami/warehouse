@@ -1939,6 +1939,12 @@
         "operationId": "readReports",
         "parameters": [
           {
+            "name": "print",
+            "in": "query",
+            "description": "Return every matching row for print preview when the caller has reports:pdf.",
+            "schema": { "type": "boolean" }
+          },
+          {
             "name": "page",
             "in": "query",
             "schema": {

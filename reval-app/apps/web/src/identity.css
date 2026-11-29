@@ -866,10 +866,64 @@ tbody tr:hover {
 .print-preview-footer {
   border-block-start: 1px solid var(--line);
 }
+.print-document-sheet {
+  display: none;
+}
+.report-print-title span,
+.print-preview-footer span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.report-print-context {
+  padding: 8px 12px;
+  background: var(--line-2);
+  border-radius: 8px;
+  font-size: 12px;
+}
+@page reval-report {
+  size: A4;
+  margin: 12mm;
+}
 @media print {
   .print-preview[open],
   .print-preview::backdrop {
     display: none !important;
+  }
+  .identity-body:has(.print-document-sheet:not(:empty))
+    > :not(.print-document-sheet) {
+    display: none !important;
+  }
+  :root:has(.print-document-sheet:not(:empty)),
+  body:has(.print-document-sheet:not(:empty)) {
+    background: #fff;
+  }
+  .identity-shell:has(.print-document-sheet:not(:empty)) .ambient {
+    display: none;
+  }
+  .print-document-sheet:not(:empty) {
+    display: block;
+    page: reval-report;
+    color: #000;
+    background: #fff;
+  }
+  .print-document-sheet article {
+    border: none;
+    box-shadow: none;
+    overflow: visible;
+  }
+  .print-document-sheet thead {
+    display: table-header-group;
+  }
+  .print-document-sheet tr {
+    break-inside: avoid;
+  }
+  .print-document-sheet :is(th, td) {
+    font-size: 12px;
+    padding: 6px 7px;
+  }
+  .print-document-sheet td[dir="ltr"] {
+    text-align: right;
+    white-space: nowrap;
   }
 }
 .split-detail .version-panel {

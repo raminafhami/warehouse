@@ -465,7 +465,7 @@ export function AppShell({ profile, children, onLogout, onPreview }) {
           </div>
         </header>
         <main className="content">{children}</main>
-        <PrintPreview />
+        <PrintPreview profile={profile} />
       </div>
     </div>
   );

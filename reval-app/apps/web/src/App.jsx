@@ -7,11 +7,6 @@ import {
   FinalQualityPage,
 } from "./pages/FinalQualityPage.jsx";
 import { CartonDetail, FinishedPage } from "./pages/FinishedPage.jsx";
-import {
-  ReportsPage,
-  TraceDetailPage,
-  TracePage,
-} from "./pages/InsightsPages.jsx";
 import { DashboardPage } from "./pages/DashboardPage.jsx";
 import { StageQcPage } from "./pages/StageQcPage.jsx";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -40,6 +35,16 @@ import { AppShell, landingPage } from "./components/AppShell.jsx";
 /** @typedef {import("./request/identity.js").Profile} Profile */
 const demoRoles = /** @type {{id:string,name:string,pages:string[]}[]} */ ([]);
 const DistributionPage = lazy(() => import("./pages/DistributionPage.jsx"));
+const loadInsights = () => import("./pages/InsightsPages.jsx");
+const ReportsPage = lazy(async () => ({
+  default: (await loadInsights()).ReportsPage,
+}));
+const TracePage = lazy(async () => ({
+  default: (await loadInsights()).TracePage,
+}));
+const TraceDetailPage = lazy(async () => ({
+  default: (await loadInsights()).TraceDetailPage,
+}));
 
 /** @param {{roleId:string,onClose:()=>void}} props */
 function DemoRolePreview({ roleId, onClose }) {
@@ -494,7 +499,9 @@ export function App() {
           path="/trace"
           element={
             canTrace ? (
-              <TracePage demo={profile.demo} />
+              <Suspense fallback={<p role="status">در حال بارگذاری رهگیری…</p>}>
+                <TracePage demo={profile.demo} />
+              </Suspense>
             ) : (
               <Navigate to="/account" replace />
             )
@@ -504,7 +511,9 @@ export function App() {
           path="/trace/:kind/:id"
           element={
             canTrace ? (
-              <TraceDetailPage key={pathname} />
+              <Suspense fallback={<p role="status">در حال بارگذاری رهگیری…</p>}>
+                <TraceDetailPage key={pathname} />
+              </Suspense>
             ) : (
               <Navigate to="/account" replace />
             )
@@ -513,7 +522,15 @@ export function App() {
         <Route
           path="/reports"
           element={
-            canReports ? <ReportsPage /> : <Navigate to="/account" replace />
+            canReports ? (
+              <Suspense
+                fallback={<p role="status">در حال بارگذاری گزارش‌ها…</p>}
+              >
+                <ReportsPage />
+              </Suspense>
+            ) : (
+              <Navigate to="/account" replace />
+            )
           }
         />
         <Route path="/status" element={<StatusPage />} />

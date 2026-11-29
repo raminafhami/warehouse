@@ -43,12 +43,7 @@ function quote(value) {
   return '"' + escaped.replaceAll('"', '""') + '"';
 }
 /** @param {ReturnType<typeof reportCursor>} report */
-async function* csv(report) {
-  yield (
-    "\uFEFF" +
-    report.columns.map((column) => quote(column.label)).join(",") +
-    "\r\n"
-  );
+async function* reportRows(report) {
   const cursor = report.collection.aggregate(
     [
       ...report.pipeline,
@@ -59,14 +54,34 @@ async function* csv(report) {
   );
   try {
     for await (const row of cursor)
-      yield (
-        report.columns
-          .map((_, index) => quote(cell(row["f" + index])))
-          .join(",") + "\r\n"
-      );
+      yield report.columns.map((_, index) => cell(row["f" + index]));
   } finally {
     await cursor.close();
   }
+}
+
+/** @param {ReturnType<typeof reportCursor>} report */
+async function* csv(report) {
+  yield "\uFEFF" +
+    report.columns.map((column) => quote(column.label)).join(",") +
+    "\r\n";
+  for await (const row of reportRows(report))
+    yield row.map(quote).join(",") + "\r\n";
+}
+
+/** @param {ReturnType<typeof reportCursor>} report */
+async function* printRows(report) {
+  yield '{"statusCode":200,"message":"موفق","result":{"columns":' +
+    JSON.stringify(report.columns) +
+    ',"items":[';
+  let separator = "";
+  let count = 0;
+  for await (const row of reportRows(report)) {
+    yield separator + JSON.stringify(row);
+    separator = ",";
+    count++;
+  }
+  yield '],"count":' + count + "}}";
 }
 
 /** @param {Identity} identity @param {(request:express.Request,response:express.Response)=>Promise<Actor>} authenticate */
@@ -104,6 +119,11 @@ export function insightsRouter(identity, authenticate) {
         .attachment("reval-" + kind + ".csv")
         .set("Cache-Control", "private, no-store");
       await pipeline(Readable.from(csv(report)), res);
+      return;
+    }
+    if (req.query.print === "true") {
+      res.type("application/json").set("Cache-Control", "private, no-store");
+      await pipeline(Readable.from(printRows(report)), res);
       return;
     }
     const [lines, data, snapshot] = await Promise.all([

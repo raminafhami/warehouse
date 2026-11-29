@@ -1,10 +1,13 @@
-import { openPrintPreview } from "../components/PrintPreview.jsx";
+import { openReportPrintPreview } from "../components/PrintPreview.jsx";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Icon } from "../components/Icon.jsx";
 import { Pagination } from "../components/Pagination.jsx";
 import { useResource } from "../components/useResource.js";
 import { accountLabels } from "../inventory/api.js";
 import { ChartBars, ChartCard } from "./DashboardPage.jsx";
+import { errorMessage, request } from "../request/identity.js";
+import "./ReportsPage.css";
 
 const time = new Intl.DateTimeFormat("fa-IR", {
   dateStyle: "short",
@@ -36,6 +39,31 @@ const reportLabels = {
   "distribution-history": "تاریخچه توزیع",
   "distribution-status": "وضعیت سفارش‌های ارسال",
 };
+const reportGroups = /** @type {const} */ ([
+  {
+    title: "انبار اولیه",
+    icon: "inventory",
+    reports: ["shipments", "pallets", "material", "balances", "ledger"],
+  },
+  { title: "تحویل به تولید", icon: "handover", reports: ["handover"] },
+  { title: "آماده‌سازی گوشی", icon: "basket", reports: ["baskets"] },
+  { title: "مونتاژ", icon: "assembly", reports: ["assembly"] },
+  { title: "کنترل کیفیت", icon: "final-qc", reports: ["stage", "final"] },
+  { title: "قطعات معیوب", icon: "defects", reports: ["defects", "returns"] },
+  { title: "محصول نهایی", icon: "finished", reports: ["finished"] },
+  {
+    title: "توزیع",
+    icon: "shipments",
+    reports: [
+      "distribution",
+      "distribution-delivered",
+      "distribution-imei",
+      "distribution-history",
+      "distribution-status",
+    ],
+  },
+]);
+const reportPageSize = 15;
 const traceLabels = {
   units: "گوشی و IMEI",
   parts: "قطعهٔ نصب‌شده یا معیوب",
@@ -50,6 +78,7 @@ const statuses = {
   approved: "تأییدشده",
   receiving: "در حال دریافت",
   received: "دریافت‌شده",
+  accepted: "سالم",
   discrepancy: "مغایرت",
   testing: "در آزمون",
   installing: "در حال مونتاژ",
@@ -85,17 +114,17 @@ function localCell(value) {
 /** @param {{lines:Option[],value:string,onChange:(value:string)=>void}} props */
 function Lines({ lines, value, onChange }) {
   return (
-    <label>
-      خط تولید{" "}
-      <select value={value} onChange={(event) => onChange(event.target.value)}>
-        <option value="">همهٔ خطوط مجاز</option>
-        {lines.map((row) => (
-          <option key={row.id} value={row.id}>
-            {row.name}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="chips dashboard-lines" role="group" aria-label="خط تولید">
+      {[{ id: "", name: "همهٔ خطوط" }, ...lines].map((row) => (
+        <button
+          key={row.id}
+          aria-pressed={row.id === value}
+          onClick={() => onChange(row.id)}
+        >
+          {row.name}
+        </button>
+      ))}
+    </div>
   );
 }
 /** @param {{columns:string[],rows:import('react').ReactNode[][]}} props */
@@ -132,9 +161,11 @@ export function ReportsPage() {
     [period, setPeriod] = useState("all"),
     [query, setQuery] = useState(""),
     [page, setPage] = useState(0);
+  const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState("");
   const params = new URLSearchParams({ kind, period, lineId, q: query });
   const result = useResource(
-    "/reports?" + params + "&page=" + page,
+    "/reports?" + params + "&page=" + page + "&size=" + reportPageSize,
     /** @type {Report} */ ({
       lines: [],
       columns: [],
@@ -160,12 +191,55 @@ export function ReportsPage() {
   );
   const data = result.data,
     title = reportLabels[/** @type {keyof typeof reportLabels} */ (kind)];
+  const group =
+    reportGroups.find((group) => group.reports.some((key) => key === kind)) ??
+    reportGroups[0];
   const periods = {
     1: "امروز",
-    7: "۷ روز اخیر",
-    30: "۳۰ روز اخیر",
+    7: "۷ روز",
+    30: "۳۰ روز",
     all: "کل دوره",
   };
+  const lineLabel =
+    data.lines.find((row) => row.id === lineId)?.name ??
+    (lineId ? "خط انتخاب‌شده" : "همهٔ خطوط");
+  const periodLabel = data.dated
+    ? periods[/** @type {keyof typeof periods} */ (period)]
+    : kind === "distribution-status"
+      ? "همهٔ وضعیت‌ها"
+      : "ماندهٔ کنونی";
+  const context = [
+    lineLabel,
+    periodLabel,
+    ...(query ? ["جست‌وجو " + query] : []),
+  ];
+  /** @param {string} key */
+  function selectReport(key) {
+    setKind(key);
+    setPage(0);
+    setPrintError("");
+  }
+  async function print() {
+    if (printing || result.loading || result.error) return;
+    setPrinting(true);
+    setPrintError("");
+    try {
+      /** @type {Pick<Report,"columns"|"items"|"count">} */
+      const document = await request("/reports?" + params + "&print=true");
+      openReportPrintPreview({
+        title,
+        context: [...context, document.count.toLocaleString("fa-IR") + " ردیف"],
+        headers: document.columns.map((column) => column.label),
+        rows: document.items.map((row) =>
+          row.map((value) => localCell(value) || "—"),
+        ),
+      });
+    } catch (failure) {
+      setPrintError(errorMessage(failure));
+    } finally {
+      setPrinting(false);
+    }
+  }
   return (
     <div className="page-stack insights-print">
       <header className="page-header">
@@ -179,40 +253,25 @@ export function ReportsPage() {
               setPage(0);
             }}
           />
-          <label>
-            بازهٔ تاریخ{" "}
-            <select
-              value={period}
-              onChange={(event) => {
-                setPeriod(event.target.value);
-                setPage(0);
-              }}
+          {data.dated && (
+            <div
+              className="chips dashboard-lines"
+              role="group"
+              aria-label="بازهٔ تاریخ"
             >
               {Object.entries(periods).map(([key, label]) => (
-                <option key={key} value={key}>
+                <button
+                  key={key}
+                  aria-pressed={key === period}
+                  onClick={() => {
+                    setPeriod(key);
+                    setPage(0);
+                  }}
+                >
                   {label}
-                </option>
+                </button>
               ))}
-            </select>
-          </label>
-          <label>
-            جست‌وجوی گزارش{" "}
-            <input
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setPage(0);
-              }}
-              maxLength={100}
-            />
-          </label>
-          {data.canPrint && (
-            <button onClick={() => openPrintPreview()}>PDF صفحهٔ گزارش</button>
-          )}
-          {data.canExport && (
-            <a href={"/api/v1/reports?" + params + "&export=csv"} download>
-              CSV همهٔ نتایج فیلترشده
-            </a>
+            </div>
           )}
         </div>
       </header>
@@ -256,43 +315,93 @@ export function ReportsPage() {
         </ChartCard>
       </div>
       <div className="split-detail">
-        <nav className="panel" aria-label="فهرست گزارشات">
-          <div className="panel-heading">
-            <h2>گزارشات</h2>
-          </div>
-          <ul className="record-list">
-            {Object.entries(reportLabels).map(([key, label]) => (
-              <li key={key}>
-                <button
-                  type="button"
-                  aria-pressed={key === kind}
-                  onClick={() => {
-                    setKind(key);
-                    setPage(0);
-                  }}
-                >
-                  {label}
-                </button>
-              </li>
-            ))}
-          </ul>
+        <nav className="panel report-groups" aria-label="دسته‌های گزارشات">
+          {reportGroups.map((entry) => (
+            <button
+              key={entry.title}
+              type="button"
+              aria-pressed={entry === group}
+              onClick={() => selectReport(entry.reports[0])}
+            >
+              <span className="report-group-icon">
+                <Icon name={entry.icon} size={15} />
+              </span>
+              <span>
+                <strong>گزارشات {entry.title}</strong>
+                <small>
+                  {entry.reports.length.toLocaleString("fa-IR")} گزارش
+                </small>
+              </span>
+            </button>
+          ))}
         </nav>
         <div className="page-stack">
-          <section className="panel panel-pad page-stack">
-            <h2>{title}</h2>
-            <p className="insights-context">
-              {data.lines.find((row) => row.id === lineId)?.name ??
-                (lineId ? "خط انتخاب‌شده" : "همهٔ خطوط مجاز")}{" "}
-              ·{" "}
-              {data.dated
-                ? periods[/** @type {keyof typeof periods} */ (period)]
-                : kind === "distribution-status"
-                  ? "همهٔ وضعیت‌ها"
-                  : "ماندهٔ کنونی"}
-              {query && " · جست‌وجو " + query} · صفحهٔ{" "}
-              {(page + 1).toLocaleString("fa-IR")} ·{" "}
-              {data.count.toLocaleString("fa-IR")} ردیف
-            </p>
+          <section
+            className="panel panel-pad report-filters"
+            aria-label={"گزارشات " + group.title}
+          >
+            <div
+              className="chips dashboard-lines"
+              role="group"
+              aria-label="نوع گزارش"
+            >
+              {group.reports.map((key) => (
+                <button
+                  key={key}
+                  aria-pressed={key === kind}
+                  onClick={() => selectReport(key)}
+                >
+                  {reportLabels[key]}
+                </button>
+              ))}
+            </div>
+            <label>
+              جست‌وجوی گزارش{" "}
+              <input
+                value={query}
+                dir="ltr"
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setPage(0);
+                }}
+                maxLength={100}
+              />
+            </label>
+          </section>
+          <section className="panel report-results">
+            <header className="panel-heading report-results-heading">
+              <div>
+                <h2>{title}</h2>
+                <p className="insights-context">{context.join(" · ")}</p>
+              </div>
+              <div className="toolbar">
+                <span className="badge">
+                  {data.count.toLocaleString("fa-IR")} ردیف
+                </span>
+                {data.canPrint && (
+                  <button
+                    type="button"
+                    disabled={printing || result.loading || !!result.error}
+                    onClick={() => void print()}
+                  >
+                    PDF
+                  </button>
+                )}
+                {data.canExport && (
+                  <a
+                    href={"/api/v1/reports?" + params + "&export=csv"}
+                    download
+                  >
+                    CSV
+                  </a>
+                )}
+              </div>
+            </header>
+            {printError && (
+              <p className="panel-pad" role="alert">
+                {printError}
+              </p>
+            )}
             {data.quantity !== null && (
               <p>مجموع مقدار در ردیف‌های فیلترشده {data.quantity}</p>
             )}
@@ -307,7 +416,12 @@ export function ReportsPage() {
                 )}
               />
             )}
-            <Pagination page={page} count={data.count} onPage={setPage} />
+            <Pagination
+              page={page}
+              count={data.count}
+              size={reportPageSize}
+              onPage={setPage}
+            />
           </section>
           {data.snapshot && (
             <section className="panel panel-pad">
