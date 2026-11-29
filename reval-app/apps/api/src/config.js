@@ -8,14 +8,12 @@ export function readConfig(env) {
     production: /^reval$/,
   };
 
-  if (
-    !(
-      mode === "development" ||
-      mode === "test" ||
-      mode === "staging" ||
-      mode === "production"
-    )
-  ) {
+  if (!(
+    mode === "development" ||
+    mode === "test" ||
+    mode === "staging" ||
+    mode === "production"
+  )) {
     throw new Error(
       "NODE_ENV must be development, test, staging or production.",
     );

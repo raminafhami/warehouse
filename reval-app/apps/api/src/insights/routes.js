@@ -62,18 +62,22 @@ async function* reportRows(report) {
 
 /** @param {ReturnType<typeof reportCursor>} report */
 async function* csv(report) {
-  yield "\uFEFF" +
+  yield (
+    "\uFEFF" +
     report.columns.map((column) => quote(column.label)).join(",") +
-    "\r\n";
+    "\r\n"
+  );
   for await (const row of reportRows(report))
     yield row.map(quote).join(",") + "\r\n";
 }
 
 /** @param {ReturnType<typeof reportCursor>} report */
 async function* printRows(report) {
-  yield '{"statusCode":200,"message":"موفق","result":{"columns":' +
+  yield (
+    '{"statusCode":200,"message":"موفق","result":{"columns":' +
     JSON.stringify(report.columns) +
-    ',"items":[';
+    ',"items":['
+  );
   let separator = "";
   let count = 0;
   for await (const row of reportRows(report)) {
