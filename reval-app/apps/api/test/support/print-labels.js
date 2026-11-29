@@ -216,7 +216,7 @@ try {
       name: "box",
       path: "/final-qc/" + phone,
       codes: boxNumbers,
-      button: "نمایش و چاپ مجدد برچسب جعبه",
+      button: "چاپ مجدد برچسب جعبه",
     },
     {
       name: "master",
@@ -235,6 +235,10 @@ try {
       name,
     );
     await dialog.getByRole("button", { name: "چاپ بارکد" }).click();
+    await page.locator('body[data-print-requested="true"]').waitFor({
+      state: "attached",
+      timeout: 10000,
+    });
     assert.equal(
       await page.locator("body").getAttribute("data-print-requested"),
       "true",
