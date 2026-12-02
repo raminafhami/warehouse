@@ -55,9 +55,12 @@ export function assemblyRouter(identity, authenticate, audit) {
     conflict,
   );
 
-  router.get("/options", async (request, response) => {
+  router.get(["/options", "/quality-options"], async (request, response) => {
     const actor = await authenticate(request, response);
-    requireAction(actor, "assembly:view");
+    requireAction(
+      actor,
+      request.path === "/quality-options" ? "stageQc:view" : "assembly:view",
+    );
     const stations = await store.catalog.records
       .find({ kind: "stations", ...scopeQuery(actor.grant) })
       .sort({ "scope.lineId": 1, "data.order": 1, code: 1 })
@@ -201,6 +204,7 @@ export function assemblyRouter(identity, authenticate, audit) {
                   unitCode: 1,
                   modelName: 1,
                   orderCode: 1,
+                  imei: { $arrayElemAt: ["$unit.numbers", 0] },
                   receivedAt: 1,
                   status: { $ifNull: ["$visit.status", "queued"] },
                   visitId: { $toString: "$visit._id" },
@@ -233,6 +237,9 @@ export function assemblyRouter(identity, authenticate, audit) {
     const filter = {
       status: /** @type {const} */ ("testing"),
       ...scopeQuery(actor.grant),
+      ...(request.query.stationId
+        ? { "scope.stationId": String(objectId(request.query.stationId)) }
+        : {}),
     };
     const [items, count] = await Promise.all([
       store.visits
@@ -262,6 +269,9 @@ export function assemblyRouter(identity, authenticate, audit) {
     const filter = {
       $and: [
         scopeQuery(actor.grant),
+        ...(request.query.stationId
+          ? [{ "scope.stationId": String(objectId(request.query.stationId)) }]
+          : []),
         search
           ? {
               $or: [

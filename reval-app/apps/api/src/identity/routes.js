@@ -548,6 +548,8 @@ export function identityRouter(
         throw badInput();
       filter.module = module;
     }
+    if (request.query.actorId !== undefined && request.query.actorId !== "")
+      filter.actorId = objectId(request.query.actorId);
     const query = searchInput(request.query.q);
     if (query)
       filter.$or = [
@@ -573,6 +575,18 @@ export function identityRouter(
     reply(response, { data, count });
   }
   router.get(["/audit", "/audit/export"], listAudit);
+  router.get("/audit/actors", async (request, response) => {
+    const actor = await authenticate(request, response);
+    requirePermission(actor.grant, "audit:view");
+    const people = await store.users
+      .find({}, { projection: { name: 1 } })
+      .sort({ name: 1, _id: 1 })
+      .toArray();
+    reply(
+      response,
+      people.map(({ _id, name }) => ({ id: String(_id), name })),
+    );
+  });
   router.use("/master", catalogRouter(store, authenticate, event));
   router.use("/shipments", shipmentsRouter(store, authenticate, event));
   router.use("/inventory", inventoryRouter(store, authenticate, event));

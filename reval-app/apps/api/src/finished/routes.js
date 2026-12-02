@@ -406,6 +406,76 @@ export function finishedRouter(identity, authenticate, audit) {
         ),
     });
   });
+  router.get("/packing-queue", async (req, res) => {
+    const actor = await authenticate(req, res);
+    gate(actor, "finished:view");
+    const warehouses = await store.catalog.records
+      .find({
+        kind: "warehouses",
+        active: true,
+        "data.purpose": "finished",
+        ...scopeQuery(actor.grant),
+      })
+      .project({ "scope.branchId": 1 })
+      .toArray();
+    if (!warehouses.length) return reply(res, []);
+    const branches = [
+      ...new Set(warehouses.map(({ scope }) => scope?.branchId ?? null)),
+    ];
+    const groups = await store.final
+      .aggregate([
+        { $match: { status: "packed", cartonId: { $exists: false } } },
+        {
+          $lookup: {
+            from: store.imei.units.collectionName,
+            localField: "_id",
+            foreignField: "_id",
+            as: "unit",
+          },
+        },
+        { $unwind: "$unit" },
+        {
+          $match: {
+            "unit.state": "allocated",
+            "unit.qcPassedAt": { $exists: true },
+            "unit.imeiError": { $exists: false },
+            "unit.scope.branchId": { $in: branches },
+            $expr: { $eq: ["$labelPairId", "$unit.pairId"] },
+          },
+        },
+        { $set: { orderKey: { $toObjectId: "$unit.orderId" } } },
+        {
+          $lookup: {
+            from: store.imei.orders.collectionName,
+            localField: "orderKey",
+            foreignField: "_id",
+            as: "order",
+          },
+        },
+        { $unwind: "$order" },
+        {
+          $group: {
+            _id: { modelId: "$order.modelId", colorId: "$order.colorId" },
+            modelName: { $first: "$order.modelName" },
+            colorName: { $first: "$order.colorName" },
+            count: { $sum: 1 },
+          },
+        },
+        {
+          $project: {
+            _id: 0,
+            modelId: "$_id.modelId",
+            colorId: "$_id.colorId",
+            modelName: 1,
+            colorName: 1,
+            count: 1,
+          },
+        },
+        { $sort: { modelName: 1, colorName: 1, modelId: 1, colorId: 1 } },
+      ])
+      .toArray();
+    reply(res, groups);
+  });
   router.get("/cartons/:id", async (req, res) => {
     const actor = await authenticate(req, res),
       carton = await loadCarton(store, req.params.id);

@@ -160,33 +160,63 @@ export function shipmentsRouter(identity, authenticate, event) {
       shipments.toArray(),
       store.shipments.countDocuments(filter),
     ]);
-    const pieceTotals = new Map(
-      (
-        await store.cartons
-          .aggregate([
-            {
-              $match: {
-                shipmentId: { $in: data.map((row) => String(row._id)) },
-                state: { $ne: "removed" },
+    const shipmentIds = data.map(({ _id }) => String(_id));
+    const [quantities, receipts] = shipmentIds.length
+      ? await Promise.all([
+          store.cartons
+            .aggregate([
+              {
+                $match: {
+                  shipmentId: { $in: shipmentIds },
+                  state: { $ne: "removed" },
+                },
               },
-            },
-            { $group: { _id: "$shipmentId", pieces: { $sum: "$quantity" } } },
-          ])
+              { $group: { _id: "$shipmentId", total: { $sum: "$quantity" } } },
+              { $project: { total: { $toString: "$total" } } },
+            ])
+            .toArray(),
+          store.receipts
+            .aggregate([
+              { $match: { shipmentId: { $in: shipmentIds } } },
+              { $sort: { at: -1, _id: -1 } },
+              {
+                $group: { _id: "$shipmentId", actorId: { $first: "$actorId" } },
+              },
+            ])
+            .toArray(),
+        ])
+      : [[], []];
+    const receiverIds = [...new Set(receipts.map(({ actorId }) => actorId))];
+    const receivers = receiverIds.length
+      ? await identity.users
+          .find(
+            { _id: { $in: receiverIds.map(objectId) } },
+            { projection: { name: 1 } },
+          )
           .toArray()
-      ).map((row) => [
-        String(row._id),
-        amountText(minor(row.pieces.toString())),
-      ]),
+      : [];
+    const totals = new Map(
+      quantities.map(({ _id, total }) => [_id, amountText(minor(total))]),
+    );
+    const receiptActors = new Map(
+      receipts.map(({ _id, actorId }) => [_id, actorId]),
+    );
+    const names = new Map(
+      receivers.map(({ _id, name }) => [String(_id), name]),
     );
     if (exporting)
       await appendAudit(identity, event(response, "shipments", action), {
         result: "success",
       });
     reply(response, {
-      data: data.map((shipment) => ({
-        ...publicShipment(shipment),
-        totalPieces: pieceTotals.get(String(shipment._id)) ?? "0",
-      })),
+      data: data.map((record) => {
+        const row = publicShipment(record);
+        return {
+          ...row,
+          totalPieces: totals.get(row.id) ?? "0",
+          receiverName: names.get(receiptActors.get(row.id) ?? "") ?? null,
+        };
+      }),
       count,
     });
   });

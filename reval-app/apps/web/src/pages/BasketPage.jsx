@@ -63,6 +63,16 @@ function BasketList({ incoming, create, lineId }) {
   const statuses = Object.entries(basketStatus).filter(
     ([id]) => !incoming || id === "handed_over" || id === "received",
   );
+  const recentActive = resource.data.data
+    .filter((row) => row.status === (incoming ? "handed_over" : "preparing"))
+    .slice(0, 5);
+  const selection = (/** @type {string} */ id) =>
+    "?" +
+    new URLSearchParams({
+      ...(incoming ? { mode: "incoming" } : {}),
+      ...(lineId ? { line: lineId } : {}),
+      basket: id,
+    });
   return (
     <>
       <header className="page-header">
@@ -93,6 +103,19 @@ function BasketList({ incoming, create, lineId }) {
           </button>
         ))}
       </div>
+      {recentActive.length > 0 && (
+        <nav className="chips basket-quick-select" aria-label="سبدهای در جریان">
+          {recentActive.map((row) => (
+            <Link
+              key={row.id}
+              to={selection(row.id)}
+              aria-current={selectedId === row.id ? "true" : undefined}
+            >
+              <bdi>{row.code}</bdi>
+            </Link>
+          ))}
+        </nav>
+      )}
       {selectedId && (
         <div className="page-stack basket-inline">
           <BasketDetailPage
@@ -158,14 +181,7 @@ function BasketList({ incoming, create, lineId }) {
                   <td>
                     <Link
                       dir="ltr"
-                      to={
-                        "?" +
-                        new URLSearchParams({
-                          ...(incoming ? { mode: "incoming" } : {}),
-                          ...(lineId ? { line: lineId } : {}),
-                          basket: row.id,
-                        })
-                      }
+                      to={selection(row.id)}
                       aria-current={selectedId === row.id ? "true" : undefined}
                     >
                       {row.code}

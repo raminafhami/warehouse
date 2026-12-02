@@ -42,7 +42,7 @@ const empty = {
     readyForFinal: 0,
   },
 };
-const colors = ["#f5a300", "#3473bf", "#3f9872", "#ad624a", "#7b69ac"];
+const colors = ["#3279c7", "#e36c36", "#329d70", "#b6872b", "#7b69ac"];
 
 /** @param {number|string|undefined} value */
 function metricCount(value) {
@@ -161,35 +161,75 @@ function StationChart({ rows, lines }) {
   );
 }
 
-/** @param {{rows:{label:string,value:number,group?:string}[],ratio?:boolean,vertical?:boolean}} props */
-export function ChartBars({ rows, ratio = false, vertical = false }) {
+/** @param {{rows:{label:string,value:number,group?:string}[],ratio?:boolean,vertical?:boolean,stacked?:boolean}} props */
+export function ChartBars({
+  rows,
+  ratio = false,
+  vertical = false,
+  stacked = false,
+}) {
   if (!rows.length)
     return <p className="chart-empty">داده‌ای برای این بازه ثبت نشده است.</p>;
   const groups = [...new Set(rows.map((row) => row.group).filter(Boolean))];
-  const max = ratio ? 1 : Math.max(1, ...rows.map((row) => row.value));
+  const grouped = /** @type {Map<string, typeof rows>} */ (new Map());
+  if (stacked)
+    for (const row of rows) {
+      const current = grouped.get(row.label);
+      if (current) current.push(row);
+      else grouped.set(row.label, [row]);
+    }
+  const bars = stacked
+    ? [...grouped].map(([label, parts]) => ({
+        label,
+        parts,
+        value: parts.reduce((total, row) => total + row.value, 0),
+      }))
+    : rows.map((row) => ({ label: row.label, value: row.value, parts: [row] }));
+  const max = ratio ? 1 : Math.max(1, ...bars.map((bar) => bar.value));
   return (
     <>
-      <ul className={vertical ? "chart-bars vertical" : "chart-bars"}>
-        {rows.map((row, index) => {
+      <ul
+        className={
+          "chart-bars" +
+          (vertical ? " vertical" : "") +
+          (stacked ? " stacked" : "")
+        }
+      >
+        {bars.map((row, index) => {
           const value = ratio
             ? percent.format(row.value)
             : fa.format(row.value);
-          const color =
-            colors[Math.max(0, groups.indexOf(row.group)) % colors.length];
           return (
             <li
               key={index}
-              title={[row.label, row.group, value].filter(Boolean).join(" · ")}
+              title={[
+                row.label,
+                ...row.parts.map((part) =>
+                  [
+                    part.group,
+                    ratio ? percent.format(part.value) : fa.format(part.value),
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                ),
+              ].join(" | ")}
             >
               <span>{row.label}</span>
               <div className="chart-track">
-                <i
-                  style={{
-                    [vertical ? "height" : "width"]:
-                      `${(row.value / max) * 100}%`,
-                    backgroundColor: color,
-                  }}
-                />
+                {row.parts.map((part, partIndex) => (
+                  <i
+                    key={partIndex}
+                    style={{
+                      [vertical ? "height" : "width"]:
+                        `${(part.value / max) * 100}%`,
+                      backgroundColor:
+                        colors[
+                          Math.max(0, groups.indexOf(part.group)) %
+                            colors.length
+                        ],
+                    }}
+                  />
+                ))}
               </div>
               <b>{value}</b>
             </li>
@@ -551,6 +591,7 @@ export function DashboardPage({ profile }) {
         >
           <ChartBars
             vertical
+            stacked
             rows={data.production.map((row) => ({
               label: shortDate.format(new Date(row._id.day + "T12:00:00Z")),
               group: row._id.line,

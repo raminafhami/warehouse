@@ -152,6 +152,7 @@ export function UsersPage({ profile }) {
                   <th>کاربر</th>
                   <th>نقش</th>
                   <th>واحد</th>
+                  <th>خط تولید</th>
                   <th>محدودیت دسترسی</th>
                   <th>وضعیت</th>
                   {manage && <th>عملیات</th>}
@@ -181,6 +182,20 @@ export function UsersPage({ profile }) {
                         user.roleId}
                     </td>
                     <td>{user.unit || "—"}</td>
+                    <td>
+                      {user.organizationWide
+                        ? "همه"
+                        : [
+                            ...new Set(
+                              user.scopes.flatMap((scope) => {
+                                const line = lineFilters.data.lines.find(
+                                  (item) => item.id === scope.lineId,
+                                );
+                                return line ? [line.name] : [];
+                              }),
+                            ),
+                          ].join(" · ") || "—"}
+                    </td>
                     <td>
                       {user.organizationWide
                         ? "کل سازمان"

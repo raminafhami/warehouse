@@ -31,6 +31,7 @@ export function ImeiPage({ profile }) {
   const tab = tabs.find(([key]) => key === params.get("tab"))?.[0] ?? "pool";
   const [q, setQuery] = useState("");
   const [status, setStatus] = useState("");
+  const [verification, setVerification] = useState("");
   const [page, setPage] = useState(0);
   const [rev, update] = useState(0);
   const [panel, setPanel] = useState(
@@ -42,7 +43,12 @@ export function ImeiPage({ profile }) {
   const [editing, setEditing] = useState(/** @type {Unit[]} */ ([]));
   const [error, setError] = useState("");
   const options = useResource("/imei/options", emptyOptions, 0);
-  const query = new URLSearchParams({ page: String(page), q, status });
+  const query = new URLSearchParams({
+    page: String(page),
+    q,
+    status,
+    ...(tab === "pool" && verification ? { verification } : {}),
+  });
   const list = useResource("/imei/" + tab + "?" + query, empty, rev);
   const pool = useResource("/imei/pool?size=1", empty, rev);
   const free = useResource("/imei/pool?size=1&status=free", empty, rev);
@@ -90,7 +96,7 @@ export function ImeiPage({ profile }) {
           {tab === "pool" && options.data.canViewImports && (
             <button onClick={() => setPanel("imports")}>سوابق ورود</button>
           )}
-          {tab === "orders" && options.data.lines.length > 0 && (
+          {options.data.lines.length > 0 && (
             <button className="primary" onClick={() => setPanel("order")}>
               دستور تولید
             </button>
@@ -142,6 +148,7 @@ export function ImeiPage({ profile }) {
               setParams(key === "pool" ? {} : { tab: key });
               setQuery("");
               setStatus("");
+              setVerification("");
               setPage(0);
               setIds([]);
               setError("");
@@ -153,9 +160,45 @@ export function ImeiPage({ profile }) {
       </div>
       <section className="panel">
         <div className="toolbar panel-pad">
-          <label>
-            جست‌وجو
+          {tab !== "orders" && (
+            <div className="chips" aria-label="وضعیت IMEI">
+              {Object.entries({ "": "همه", ...statuses }).map(
+                ([key, label]) => (
+                  <button
+                    key={key}
+                    aria-pressed={status === key}
+                    onClick={() => {
+                      setStatus(key);
+                      setPage(0);
+                      setIds([]);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ),
+              )}
+            </div>
+          )}
+          <div className="toolbar filter-controls">
+            {tab === "pool" && (
+              <select
+                aria-label="تأیید همتا"
+                value={verification}
+                onChange={(event) => {
+                  setVerification(event.target.value);
+                  setPage(0);
+                }}
+              >
+                <option value="">همتا: همه</option>
+                <option value="confirmed">تأیید همتا گرفته</option>
+                <option value="unconfirmed">بدون تأیید همتا</option>
+              </select>
+            )}
             <input
+              aria-label="جست‌وجو"
+              placeholder={
+                tab === "orders" ? "جست‌وجوی دستور…" : "جست‌وجوی IMEI…"
+              }
               value={q}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -163,27 +206,7 @@ export function ImeiPage({ profile }) {
                 setIds([]);
               }}
             />
-          </label>
-          {tab !== "orders" && (
-            <label>
-              وضعیت
-              <select
-                value={status}
-                onChange={(event) => {
-                  setStatus(event.target.value);
-                  setPage(0);
-                  setIds([]);
-                }}
-              >
-                <option value="">همه</option>
-                {Object.entries(statuses).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          </div>
         </div>
         {(error || list.error || options.error) && (
           <p className="panel-pad" role="alert">
@@ -201,7 +224,15 @@ export function ImeiPage({ profile }) {
             <thead>
               <tr>
                 {(tab === "pool"
-                  ? ["IMEI1", "IMEI2", "مدل", "وضعیت"]
+                  ? [
+                      "IMEI1",
+                      "IMEI2",
+                      "مدل",
+                      "وضعیت",
+                      "گوشی",
+                      "آخرین ثبت",
+                      "تأیید همتا",
+                    ]
                   : tab === "orders"
                     ? [
                         "دستور",
@@ -330,14 +361,40 @@ export function ImeiPage({ profile }) {
                     <td dir="ltr">{row.numbers[1] ?? "—"}</td>
                     <td>{row.modelName}</td>
                     <td>
-                      {
-                        pairLabels[
-                          row.status === "void"
-                            ? "void"
-                            : (row.hamtaStatus ??
-                              (row.hasError ? "error" : row.status))
-                        ]
-                      }
+                      <span
+                        className={
+                          row.hamtaStatus === "activated"
+                            ? "badge active"
+                            : row.hasError || row.hamtaStatus === "error"
+                              ? "badge danger"
+                              : "badge"
+                        }
+                      >
+                        {
+                          pairLabels[
+                            row.status === "void"
+                              ? "void"
+                              : (row.hamtaStatus ??
+                                (row.hasError ? "error" : row.status))
+                          ]
+                        }
+                      </span>
+                    </td>
+                    <td>{row.unitCode ? <bdi>{row.unitCode}</bdi> : "—"}</td>
+                    <td>
+                      {row.latestMilestoneAt
+                        ? new Date(row.latestMilestoneAt).toLocaleString(
+                            "fa-IR",
+                            { timeZone: "Asia/Tehran" },
+                          )
+                        : "—"}
+                    </td>
+                    <td>
+                      {row.hamtaStatus === "activated" ? (
+                        <span className="badge active">تأیید شده</span>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                   </tr>
                 );

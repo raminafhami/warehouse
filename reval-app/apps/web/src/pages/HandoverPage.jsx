@@ -45,6 +45,10 @@ export function HandoverPage({ profile }) {
     empty,
     revision,
   );
+  const counts = {
+    requests: useResource("/handover/requests?size=1", empty, revision),
+    deliveries: useResource("/handover/deliveries?size=1", empty, revision),
+  };
   const selectedId = params.get("request") ?? resource.data.data[0]?.id;
   async function print() {
     try {
@@ -93,6 +97,11 @@ export function HandoverPage({ profile }) {
               }}
             >
               {label}
+              {!counts[key].loading && !counts[key].error && (
+                <span className="tab-count">
+                  {counts[key].data.count.toLocaleString("fa")}
+                </span>
+              )}
             </button>
           ))
         }
@@ -102,7 +111,7 @@ export function HandoverPage({ profile }) {
           <header className="panel-heading">
             <h2>{deliveries ? "حواله‌ها" : "درخواست‌های تولید"}</h2>
           </header>
-          <div className="toolbar panel-pad">
+          <div className="toolbar panel-pad list-filters">
             <label>
               جست‌وجو
               <input

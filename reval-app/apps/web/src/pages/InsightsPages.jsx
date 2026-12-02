@@ -181,8 +181,9 @@ export function ReportsPage() {
   );
   const overview = useResource(
     "/reports/overview?" + new URLSearchParams({ period, lineId, q: query }),
-    /** @type {Record<"production"|"balances"|"defects"|"suppliers",{label:string,value:number}[]>} */ ({
+    /** @type {Record<"production"|"balances"|"defects"|"suppliers"|"productionByLine",{label:string,value:number,group?:string}[]>} */ ({
       production: [],
+      productionByLine: [],
       balances: [],
       defects: [],
       suppliers: [],
@@ -285,7 +286,10 @@ export function ReportsPage() {
         >
           <ChartBars
             vertical
-            rows={overview.data.production.map((point) => ({
+            stacked
+            rows={(
+              overview.data.productionByLine ?? overview.data.production
+            ).map((point) => ({
               ...point,
               label: chartDate.format(new Date(point.label + "T12:00:00Z")),
             }))}
@@ -454,12 +458,12 @@ const traceShortcuts = [
   {
     mode: "stored-replacement",
     kind: "units",
-    label: "گوشی انبارشده با قطعهٔ تعویضی",
+    label: "IMEI تحویل‌شده با تعویض قطعه",
   },
-  { mode: "in-line", kind: "units", label: "گوشی در خط" },
-  { mode: "defective", kind: "parts", label: "قطعهٔ معیوب" },
   { mode: "material-carton", kind: "material", label: "کارتن مواد" },
   { mode: "material-lot", kind: "material", label: "بچ قطعه" },
+  { mode: "defective", kind: "parts", label: "قطعه معیوب" },
+  { mode: "in-line", kind: "units", label: "گوشی در خط" },
   { mode: "finished-carton", kind: "finished", label: "کارتن محصول" },
 ];
 
@@ -492,14 +496,78 @@ export function TracePage({ demo }) {
   return (
     <div className="page-stack">
       <h1>رهگیری یکپارچه</h1>
-      <div className="panel panel-pad page-stack">
-        <div className="chips" aria-label="فیلترهای رهگیری">
+      <div className="panel panel-pad trace-panel">
+        <form
+          className="toolbar trace-search"
+          key={[query, kind, mode, partTypeId].join("|")}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const data = new FormData(event.currentTarget);
+            const chosen = mode ? kind : "all";
+            setLocation({
+              q: String(data.get("q")).trim(),
+              kind: chosen,
+              ...(mode ? { mode } : {}),
+              ...(chosen === "material" && data.get("partTypeId")
+                ? { partTypeId: String(data.get("partTypeId")) }
+                : {}),
+            });
+          }}
+        >
+          <input
+            name="q"
+            aria-label="شناسه یا نام"
+            defaultValue={query}
+            maxLength={100}
+            required={mode !== "material-lot"}
+            placeholder="اسکن شناسه گوشی، سبد، کارتن محصول، قطعه، کارتن قطعه، محموله یا بچ"
+          />
           <button
-            aria-pressed={!mode}
-            onClick={() => setLocation(query ? { q: query } : {})}
+            className="primary"
+            disabled={kind === "material" && options.loading}
           >
-            جست‌وجوی عمومی
+            جست‌وجو
           </button>
+          {kind === "material" && !options.loading && (
+            <label className="trace-filter">
+              نوع قطعه{" "}
+              <select name="partTypeId" defaultValue={partTypeId}>
+                <option value="">همهٔ نوع‌ها</option>
+                {options.data.map((type) => (
+                  <option key={type.id} value={type.id}>
+                    {type.name} · {type.code}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </form>
+        {demo && (
+          <button
+            type="button"
+            className="trace-demo"
+            onClick={() =>
+              setLocation({ q: "CTN-1405-8101", kind: "material" })
+            }
+          >
+            اسکن آزمایشی
+          </button>
+        )}
+      </div>
+      <section
+        className={
+          query || mode || partTypeId
+            ? "trace-shortcuts"
+            : "panel panel-pad trace-shortcuts trace-empty"
+        }
+      >
+        {!query && !mode && !partTypeId && <p>یک شناسه را اسکن یا وارد کنید</p>}
+        <div className="chips" aria-label="میان‌برهای رهگیری">
+          {(mode || kind !== "all") && (
+            <button onClick={() => setLocation(query ? { q: query } : {})}>
+              جست‌وجوی عمومی
+            </button>
+          )}
           {traceShortcuts.map((shortcut) => (
             <button
               key={shortcut.mode}
@@ -519,83 +587,14 @@ export function TracePage({ demo }) {
             </button>
           ))}
         </div>
-        <form
-          className="toolbar trace-search"
-          key={[query, kind, mode, partTypeId].join("|")}
-          onSubmit={(event) => {
-            event.preventDefault();
-            const data = new FormData(event.currentTarget);
-            const chosen = mode ? kind : String(data.get("kind"));
-            setLocation({
-              q: String(data.get("q")).trim(),
-              kind: chosen,
-              ...(mode ? { mode } : {}),
-              ...(chosen === "material" && data.get("partTypeId")
-                ? { partTypeId: String(data.get("partTypeId")) }
-                : {}),
-            });
-          }}
-        >
-          <label>
-            شناسه یا نام{" "}
-            <input
-              name="q"
-              defaultValue={query}
-              maxLength={100}
-              required={!mode && !partTypeId}
-              placeholder="IMEI، قطعه، کارتن، پالت، محموله یا بچ"
-            />
-          </label>
-          <label>
-            نوع رکورد{" "}
-            <select name="kind" defaultValue={kind} disabled={Boolean(mode)}>
-              <option value="all">همهٔ انواع</option>
-              {Object.entries(traceLabels).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {kind === "material" && !options.loading && (
-            <label>
-              نوع قطعه{" "}
-              <select name="partTypeId" defaultValue={partTypeId}>
-                <option value="">همهٔ نوع‌ها</option>
-                {options.data.map((type) => (
-                  <option key={type.id} value={type.id}>
-                    {type.name} · {type.code}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <button disabled={kind === "material" && options.loading}>
-            جست‌وجو
-          </button>
-          {demo && (
-            <button
-              type="button"
-              onClick={() =>
-                setLocation({ q: "CTN-1405-8101", kind: "material" })
-              }
-            >
-              اسکن آزمایشی
-            </button>
-          )}
-        </form>
-      </div>
-      {!query && !mode && !partTypeId && (
-        <section className="panel panel-pad detail-placeholder">
-          یک شناسه را اسکن یا وارد کنید
-        </section>
-      )}
+      </section>
       {kind === "material" && options.error && (
         <p role="alert">{options.error}</p>
       )}
       {result.error && <p role="alert">{result.error}</p>}
-      {(query || mode || partTypeId) &&
+      {(query || partTypeId) &&
         !result.loading &&
+        !result.error &&
         !result.data.some((group) => group.count) && (
           <p>شناسه‌ای در محدودهٔ دسترسی پیدا نشد.</p>
         )}
@@ -804,8 +803,29 @@ const sections = {
   ],
 };
 /** @typedef {{actors:Record<string,string>}&Partial<Record<keyof typeof sections,Record<string,unknown>[]>>} TraceDetail */
+const tracePhases = /** @type {const} */ ([
+  [
+    "قطعات و منشأ",
+    [
+      "parts",
+      "baskets",
+      "material",
+      "pallets",
+      "shipments",
+      "requests",
+      "deliveries",
+    ],
+  ],
+  ["مونتاژ و تست‌ها", ["visits", "results", "defects", "returns"]],
+  [
+    "QC، انبار و توزیع",
+    ["finalChecks", "finalRejections", "finished", "distribution"],
+  ],
+  ["سوابق و گردش", ["history", "ledger"]],
+]);
 export function TraceDetailPage() {
   const { kind, id } = useParams();
+  const [selectedPhase, setSelectedPhase] = useState("");
   const resource = useResource(
     "/trace/" + kind + "/" + id,
     /** @type {TraceDetail|null} */ (null),
@@ -818,11 +838,46 @@ export function TraceDetailPage() {
         {resource.error || "در حال دریافت زنجیره…"}
       </p>
     );
+  const phases = tracePhases.map(([label, keys]) => ({
+    label,
+    count: Object.keys(sections)
+      .filter((key) => keys.some((value) => value === key))
+      .reduce(
+        (count, key) =>
+          count +
+          (data[/** @type {keyof typeof sections} */ (key)]?.length ?? 0),
+        0,
+      ),
+    keys,
+  }));
+  const currentPhase =
+    phases.find((phase) => phase.label === selectedPhase && phase.count) ??
+    phases.find((phase) => phase.count);
   return (
     <div className="page-stack">
-      <h1>زنجیرهٔ رهگیری</h1>
-      <Link to="/trace">جست‌وجوی دیگر</Link>
+      <header className="page-header">
+        <h1>زنجیرهٔ رهگیری</h1>
+        <Link to="/trace">جست‌وجوی دیگر</Link>
+      </header>
+      <nav className="tabs" aria-label="مراحل رهگیری">
+        {phases.map(({ label, count }) => (
+          <button
+            key={label}
+            aria-pressed={currentPhase?.label === label}
+            disabled={!count}
+            onClick={() => setSelectedPhase(label)}
+          >
+            {label}
+            <span className="tab-count">{count.toLocaleString("fa")}</span>
+          </button>
+        ))}
+      </nav>
       {Object.entries(sections).map(([key, [title, columns]]) => {
+        if (
+          key !== "units" &&
+          !currentPhase?.keys.some((value) => value === key)
+        )
+          return null;
         const rows = data[/** @type {keyof typeof sections} */ (key)] ?? [];
         if (!rows.length || typeof columns !== "object") return null;
         return (

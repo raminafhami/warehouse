@@ -94,6 +94,9 @@ export function BasketDetailPage({ selectedId, onUpdated }) {
     unit.state === "allocated" &&
     !unit.imeiError;
   const locked = busy || resource.loading;
+  const completed = basket.needs.filter(
+    (need) => coverage[need.skuId]?.remaining === "0",
+  ).length;
   const testPart = parts.find(
     (part) => part.skuId === skuId && part.state === "printed",
   );
@@ -116,16 +119,46 @@ export function BasketDetailPage({ selectedId, onUpdated }) {
       {(error || resource.error) && (
         <p role="alert">{error || resource.error}</p>
       )}
-      <section className="panel panel-pad dark-band">
-        <h2>{basketStatus[basket.status]}</h2>
-        <p>
-          {basket.modelName} · {basket.colorName} · {basket.lineName}
-        </p>
-        <p>
-          گوشی <bdi>{basket.unitCode}</bdi> · دستور{" "}
-          <bdi>{basket.orderCode}</bdi> · نسخهٔ BOM{" "}
-          {basket.bomRevision.toLocaleString("fa")}
-        </p>
+      <section className="panel panel-pad basket-summary">
+        <dl className="basket-summary-fields">
+          {unit.numbers.map((number, index) => (
+            <div key={number}>
+              <dt>IMEI{index + 1}</dt>
+              <dd>
+                <bdi>{number}</bdi>
+              </dd>
+            </div>
+          ))}
+          <div>
+            <dt>مدل · رنگ · BOM</dt>
+            <dd>
+              {basket.modelName} · {basket.colorName} ·{" "}
+              {basket.bomRevision.toLocaleString("fa")}
+            </dd>
+          </div>
+          <div>
+            <dt>شناسه سبد</dt>
+            <dd>
+              <bdi>{basket.code}</bdi>
+            </dd>
+          </div>
+          <div>
+            <dt>شناسه داخلی گوشی</dt>
+            <dd>
+              <bdi>{basket.unitCode}</bdi>
+            </dd>
+          </div>
+          <div>
+            <dt>دستور تولید</dt>
+            <dd>
+              <bdi>{basket.orderCode}</bdi>
+            </dd>
+          </div>
+          <div>
+            <dt>خط تولید</dt>
+            <dd>{basket.lineName}</dd>
+          </div>
+        </dl>
         {basket.handedAt && (
           <p>
             تحویل به مونتاژ {new Date(basket.handedAt).toLocaleString("fa-IR")}
@@ -138,6 +171,16 @@ export function BasketDetailPage({ selectedId, onUpdated }) {
           </p>
         )}
         <div className="toolbar">
+          <span className="badge warn">{basketStatus[basket.status]}</span>
+          <progress
+            aria-label="تکمیل اقلام سبد"
+            value={completed}
+            max={Math.max(1, basket.needs.length)}
+          />
+          <span>
+            {completed.toLocaleString("fa")} از{" "}
+            {basket.needs.length.toLocaleString("fa")} قطعه
+          </span>
           {preparing && access.approve && (
             <button
               className="primary"
@@ -167,168 +210,183 @@ export function BasketDetailPage({ selectedId, onUpdated }) {
           )}
         </div>
       </section>
-      <section className="panel panel-pad">
-        <h2>شناسهٔ گوشی</h2>
-        <ul>
-          {unit.numbers.map((number, index) => (
-            <li key={number}>
-              IMEI{index + 1} <bdi>{number}</bdi>
-            </li>
-          ))}
-        </ul>
-        {unit.imeiError && <p role="alert">{unit.imeiError}</p>}
-        <p>
-          {unit.confirmed
-            ? "با اسکن تأیید شد"
-            : unit.state === "void"
-              ? "در انتظار IMEI جایگزین"
-              : unit.state === "released"
-                ? "IMEI آزاد شده است"
-                : unit.printed
-                  ? "در انتظار اسکن برچسب گوشی"
-                  : "در انتظار چاپ برچسب گوشی"}
-        </p>
-        <div className="toolbar">
-          {canConfirm && access.create && (
-            <button
-              disabled={locked}
-              onClick={() =>
-                unit.printed ? setPreview("imei") : void act("/imei/print")
-              }
-            >
-              {unit.printed ? "چاپ مجدد IMEI" : "چاپ برچسب IMEI"}
-            </button>
-          )}
-          {canConfirm && access.scan && unit.printed && !unit.confirmed && (
+      {(!unit.confirmed || unit.imeiError || (canConfirm && access.create)) && (
+        <section className="panel panel-pad basket-imei">
+          {unit.imeiError && <p role="alert">{unit.imeiError}</p>}
+          <p>
+            {unit.confirmed
+              ? "با اسکن تأیید شد"
+              : unit.state === "void"
+                ? "در انتظار IMEI جایگزین"
+                : unit.state === "released"
+                  ? "IMEI آزاد شده است"
+                  : unit.printed
+                    ? "در انتظار اسکن برچسب گوشی"
+                    : "در انتظار چاپ برچسب گوشی"}
+          </p>
+          <div className="toolbar">
+            {canConfirm && access.create && (
+              <button
+                disabled={locked}
+                onClick={() =>
+                  unit.printed ? setPreview("imei") : void act("/imei/print")
+                }
+              >
+                {unit.printed ? "چاپ مجدد IMEI" : "چاپ برچسب IMEI"}
+              </button>
+            )}
+            {canConfirm && access.scan && unit.printed && !unit.confirmed && (
+              <form
+                className="toolbar"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void act("/imei/scan", { code: imeiCode });
+                }}
+              >
+                <label>
+                  اسکن IMEI
+                  <input
+                    name="imeiCode"
+                    dir="ltr"
+                    required
+                    maxLength={40}
+                    value={imeiCode}
+                    onChange={(event) => setImeiCode(event.target.value)}
+                  />
+                </label>
+                <button className="primary" disabled={locked}>
+                  تأیید اسکن IMEI
+                </button>
+                {access.demo && (
+                  <button
+                    type="button"
+                    onClick={() => setImeiCode(unit.numbers[0])}
+                  >
+                    اسکن آزمایشی IMEI
+                  </button>
+                )}
+              </form>
+            )}
+          </div>
+        </section>
+      )}
+      <div
+        className={
+          unit.confirmed && preparing && access.scan
+            ? "basket-workspace"
+            : undefined
+        }
+      >
+        <section className="panel">
+          <header className="panel-pad">
+            <h2>قطعات مورد نیاز سبد</h2>
+          </header>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>قطعه</th>
+                  <th>ایستگاه نصب</th>
+                  <th>نیاز</th>
+                  <th>داخل سبد</th>
+                  <th>عملیات</th>
+                </tr>
+              </thead>
+              <tbody>
+                {basket.needs.map((need) => (
+                  <tr
+                    key={need.skuId}
+                    className={
+                      need.skuId === skuId ? "selected-row" : undefined
+                    }
+                  >
+                    <td dir="ltr">{need.skuCode}</td>
+                    <td dir="ltr">{need.stationCode}</td>
+                    <td>{need.quantity}</td>
+                    <td>{coverage[need.skuId]?.allocated ?? "0"}</td>
+                    <td>
+                      {unit.confirmed &&
+                        preparing &&
+                        access.create &&
+                        coverage[need.skuId]?.remaining !== "0" && (
+                          <button
+                            disabled={locked}
+                            onClick={() => {
+                              setSku(need.skuId);
+                              setPartCode("");
+                              setLabelEditor({
+                                ...need,
+                                quantity:
+                                  coverage[need.skuId]?.remaining ??
+                                  need.quantity,
+                              });
+                            }}
+                          >
+                            تولید برچسب قطعه
+                          </button>
+                        )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+        {unit.confirmed && preparing && access.scan && (
+          <aside className="panel panel-pad basket-scan">
+            <h2>آماده‌سازی قطعه</h2>
             <form
-              className="toolbar"
+              className="page-stack"
               onSubmit={(event) => {
                 event.preventDefault();
-                void act("/imei/scan", { code: imeiCode });
+                void act("/parts/scan", { skuId, code: partCode });
               }}
             >
               <label>
-                اسکن IMEI
+                ردیف قطعه
+                <select
+                  name="skuId"
+                  value={skuId}
+                  required
+                  onChange={(event) => {
+                    setSku(event.target.value);
+                    setPartCode("");
+                  }}
+                >
+                  <option value="">انتخاب قطعه</option>
+                  {basket.needs.map((need) => (
+                    <option key={need.skuId} value={need.skuId}>
+                      {need.skuCode}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                اسکن برچسب قطعه
                 <input
-                  name="imeiCode"
+                  name="partCode"
                   dir="ltr"
                   required
-                  maxLength={40}
-                  value={imeiCode}
-                  onChange={(event) => setImeiCode(event.target.value)}
+                  maxLength={80}
+                  value={partCode}
+                  onChange={(event) => setPartCode(event.target.value)}
                 />
               </label>
               <button className="primary" disabled={locked}>
-                تأیید اسکن IMEI
+                اختصاص قطعه به سبد
               </button>
-              {access.demo && (
+              {access.demo && testPart && (
                 <button
                   type="button"
-                  onClick={() => setImeiCode(unit.numbers[0])}
+                  onClick={() => setPartCode(testPart.code)}
                 >
-                  اسکن آزمایشی IMEI
+                  اسکن آزمایشی قطعه
                 </button>
               )}
             </form>
-          )}
-        </div>
-      </section>
-      <section className="panel">
-        <header className="panel-pad">
-          <h2>اقلام BOM</h2>
-        </header>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>قطعه</th>
-                <th>ایستگاه نصب</th>
-                <th>نیاز</th>
-                <th>داخل سبد</th>
-                <th>عملیات</th>
-              </tr>
-            </thead>
-            <tbody>
-              {basket.needs.map((need) => (
-                <tr key={need.skuId}>
-                  <td dir="ltr">{need.skuCode}</td>
-                  <td dir="ltr">{need.stationCode}</td>
-                  <td>{need.quantity}</td>
-                  <td>{coverage[need.skuId]?.allocated ?? "0"}</td>
-                  <td>
-                    {unit.confirmed &&
-                      preparing &&
-                      access.create &&
-                      coverage[need.skuId]?.remaining !== "0" && (
-                        <button
-                          disabled={locked}
-                          onClick={() =>
-                            setLabelEditor({
-                              ...need,
-                              quantity:
-                                coverage[need.skuId]?.remaining ??
-                                need.quantity,
-                            })
-                          }
-                        >
-                          تولید برچسب قطعه
-                        </button>
-                      )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {unit.confirmed && preparing && access.scan && (
-          <form
-            className="toolbar panel-pad"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void act("/parts/scan", { skuId, code: partCode });
-            }}
-          >
-            <label>
-              ردیف قطعه
-              <select
-                name="skuId"
-                value={skuId}
-                required
-                onChange={(event) => {
-                  setSku(event.target.value);
-                  setPartCode("");
-                }}
-              >
-                <option value="">انتخاب قطعه</option>
-                {basket.needs.map((need) => (
-                  <option key={need.skuId} value={need.skuId}>
-                    {need.skuCode}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              اسکن برچسب قطعه
-              <input
-                name="partCode"
-                dir="ltr"
-                required
-                maxLength={80}
-                value={partCode}
-                onChange={(event) => setPartCode(event.target.value)}
-              />
-            </label>
-            <button className="primary" disabled={locked}>
-              اختصاص قطعه به سبد
-            </button>
-            {access.demo && testPart && (
-              <button type="button" onClick={() => setPartCode(testPart.code)}>
-                اسکن آزمایشی قطعه
-              </button>
-            )}
-          </form>
+          </aside>
         )}
-      </section>
+      </div>
       <section className="panel">
         <header className="panel-pad">
           <h2>برچسب‌ها و منشأ قطعات</h2>

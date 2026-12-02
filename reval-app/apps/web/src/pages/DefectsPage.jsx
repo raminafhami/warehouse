@@ -9,9 +9,14 @@ import { errorMessage } from "../request/identity.js";
 import { useCommand } from "../request/useCommand.js";
 import { caseStatus } from "./DefectActions.jsx";
 
-/** @typedef {import('./DefectActions.jsx').Defect} Defect */
+/** @typedef {import('./DefectActions.jsx').Defect & {at:string,stationName:string|null,part:{code:string,skuCode:string}|null,actorName:string|null}} Defect */
 /** @typedef {import('../basket/api.js').Part & {returnId?:string,defectId?:string,canSelect:boolean,canPrint:boolean}} Part */
-/** @typedef {{id:string,code:string,supplierName:string,status:keyof typeof returnStatus,version:number,parts:{id:string,code:string,skuCode:string,quantity:string}[],events:{action:keyof typeof returnStatus,reference?:string,at:string}[],canTransfer:boolean,canPrint:boolean}} Return */
+/** @typedef {{id:string,code:string,supplierName:string,at:string,status:keyof typeof returnStatus,version:number,parts:{id:string,code:string,skuCode:string,quantity:string}[],events:{action:keyof typeof returnStatus,reference?:string,at:string}[],canTransfer:boolean,canPrint:boolean}} Return */
+const eventDate = new Intl.DateTimeFormat("fa-IR", {
+  dateStyle: "short",
+  timeStyle: "short",
+  timeZone: "Asia/Tehran",
+});
 const returnStatus = {
   prepared: "آمادهٔ ارسال",
   dispatched: "ارسال‌شده",
@@ -193,8 +198,16 @@ export function DefectsPage({
                   {(tab === "parts"
                     ? ["برچسب", "کالا و مقدار", "وضعیت", "سند"]
                     : tab === "returns"
-                      ? ["سند", "تأمین‌کننده", "وضعیت", "تعداد اقلام"]
-                      : ["گوشی", "تست", "وضعیت", "شرح"]
+                      ? ["سند", "تأمین‌کننده", "تعداد اقلام", "تاریخ", "وضعیت"]
+                      : [
+                          "گوشی",
+                          "شناسه قطعه",
+                          "نوع قطعه",
+                          "ایستگاه",
+                          "نوع عیب",
+                          "ثبت‌کننده",
+                          "وضعیت رسیدگی",
+                        ]
                   ).map((label) => (
                     <th key={label}>{label}</th>
                   ))}
@@ -210,9 +223,32 @@ export function DefectsPage({
                             {row.unitCode}
                           </Link>
                         </td>
-                        <td>{row.testName}</td>
-                        <td>{caseStatus[row.status]}</td>
-                        <td>{row.reason}</td>
+                        <td>
+                          <bdi>{row.part?.code ?? "—"}</bdi>
+                        </td>
+                        <td>
+                          <bdi>{row.part?.skuCode ?? "—"}</bdi>
+                        </td>
+                        <td>{row.stationName ?? "—"}</td>
+                        <td>
+                          {row.testName}
+                          <div>{row.reason}</div>
+                        </td>
+                        <td>
+                          {row.actorName ?? "—"}
+                          <div>{eventDate.format(new Date(row.at))}</div>
+                        </td>
+                        <td>
+                          <span
+                            className={
+                              row.status === "resolved"
+                                ? "badge active"
+                                : "badge warn"
+                            }
+                          >
+                            {caseStatus[row.status]}
+                          </span>
+                        </td>
                       </tr>
                     );
                   if ("supplierName" in row)
@@ -224,8 +260,9 @@ export function DefectsPage({
                           </Link>
                         </td>
                         <td>{row.supplierName}</td>
-                        <td>{returnStatus[row.status]}</td>
                         <td>{row.parts.length}</td>
+                        <td>{eventDate.format(new Date(row.at))}</td>
+                        <td>{returnStatus[row.status]}</td>
                       </tr>
                     );
                   return (

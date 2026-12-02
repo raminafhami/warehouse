@@ -411,6 +411,22 @@ test("identity, password rotation, scoped access, audit and session lifecycle", 
       ),
     );
     assert.equal((await call("/audit", { cookie: reader })).status, 200);
+    const auditActors = await call("/audit/actors", { cookie: reader });
+    assert.equal(auditActors.status, 200);
+    assert.ok(auditActors.data.some((actor) => actor.id === broad.data.id));
+    assert.equal((await call("/audit/actors", { cookie: scoped })).status, 403);
+    const actorAudit = await call("/audit?actorId=" + broad.data.id, {
+      cookie: reader,
+    });
+    assert.equal(actorAudit.status, 200);
+    assert.ok(actorAudit.data.count > 0);
+    assert.ok(
+      actorAudit.data.data.every((row) => row.actorId === broad.data.id),
+    );
+    assert.equal(
+      (await call("/audit?actorId=invalid", { cookie: reader })).status,
+      400,
+    );
     assert.equal((await call("/audit/export", { cookie: reader })).status, 403);
     assert.equal((await call("/users/export", { cookie: reader })).status, 403);
     assert.equal(

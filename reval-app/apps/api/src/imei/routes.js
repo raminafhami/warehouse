@@ -221,12 +221,24 @@ export function imeiRouter(identity, authenticate, event, demo) {
             : hamta
               ? { hamtaStatus: hamta }
               : {};
-        result = await list(
+        const verification = request.query.verification;
+        if (
+          verification &&
+          verification !== "confirmed" &&
+          verification !== "unconfirmed"
+        )
+          throw badInput();
+        const pairs = await list(
           store.pairs,
           {
             $and: [
               scope,
               state,
+              verification === "confirmed"
+                ? { hamtaStatus: "activated" }
+                : verification === "unconfirmed"
+                  ? { hamtaStatus: { $ne: "activated" } }
+                  : {},
               search
                 ? { $or: [{ numbers: search }, { modelName: search }] }
                 : {},
@@ -234,6 +246,44 @@ export function imeiRouter(identity, authenticate, event, demo) {
           },
           request.query,
         );
+        const unitIds = pairs.data.flatMap((pair) =>
+          pair.unitId ? [objectId(pair.unitId)] : [],
+        );
+        const units = unitIds.length
+          ? await store.units
+              .find(
+                { $and: [scope, { _id: { $in: unitIds } }] },
+                {
+                  projection: {
+                    code: 1,
+                    pairId: 1,
+                    hamtaAt: 1,
+                    qcPassedAt: 1,
+                    printedAt: 1,
+                    at: 1,
+                  },
+                },
+              )
+              .toArray()
+          : [];
+        const byPair = new Map(units.map((unit) => [unit.pairId, unit]));
+        result = {
+          ...pairs,
+          data: pairs.data.map((pair) => {
+            const unit = byPair.get(pair.id);
+            return {
+              ...pair,
+              unitCode: unit?.code ?? null,
+              unitId: unit ? String(unit._id) : null,
+              latestMilestoneAt:
+                unit?.hamtaAt ??
+                unit?.qcPassedAt ??
+                unit?.printedAt ??
+                unit?.at ??
+                pair.at,
+            };
+          }),
+        };
       }
       if (exporting)
         await appendAudit(identity, event(response, "imei", kind + ".export"), {

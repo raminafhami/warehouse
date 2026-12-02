@@ -585,8 +585,13 @@ export async function reportOverview(store, grant, filter) {
     store.imei.units
       .aggregate([
         { $match: { $and: [productionScope, { qcPassedAt: local.window }] } },
-        { $group: { _id: dayBucket("qcPassedAt"), value: { $sum: 1 } } },
-        { $sort: { _id: 1 } },
+        {
+          $group: {
+            _id: { day: dayBucket("qcPassedAt"), line: "$lineName" },
+            value: { $sum: 1 },
+          },
+        },
+        { $sort: { "_id.day": 1, "_id.line": 1 } },
       ])
       .toArray(),
     storage.collection
@@ -623,8 +628,17 @@ export async function reportOverview(store, grant, filter) {
   /** @param {Doc[]} rows */
   const points = (rows) =>
     rows.map((row) => ({ label: String(row._id), value: Number(row.value) }));
+  const productionByLine = production.map((row) => ({
+    label: String(row._id.day),
+    group: String(row._id.line ?? "—"),
+    value: Number(row.value),
+  }));
+  const dailyTotals = new Map();
+  for (const { label, value } of productionByLine)
+    dailyTotals.set(label, (dailyTotals.get(label) ?? 0) + value);
   return {
-    production: points(production),
+    production: [...dailyTotals].map(([label, value]) => ({ label, value })),
+    productionByLine,
     balances: points(balances),
     defects: points(defects),
     suppliers: points(suppliers),

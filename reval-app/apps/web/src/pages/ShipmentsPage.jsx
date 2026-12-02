@@ -8,7 +8,7 @@ import { dateLabel, statusLabels } from "../shipments/api.js";
 import { ShipmentEditor } from "../shipments/ShipmentEditor.jsx";
 
 const empty =
-  /** @type {{data:import("../shipments/api.js").Shipment[],count:number}} */ ({
+  /** @type {{data:(import("../shipments/api.js").Shipment & {receiverName:string|null})[],count:number}} */ ({
     data: [],
     count: 0,
   });
@@ -50,6 +50,7 @@ export function ShipmentsPage({ profile }) {
           "پالت",
           "کارتن",
           "قطعات",
+          "دریافت‌کننده",
           "وضعیت",
         ],
         rows: report.data.map((item) => [
@@ -60,6 +61,7 @@ export function ShipmentsPage({ profile }) {
           item.palletCount.toLocaleString("fa"),
           item.scannedCartons.toLocaleString("fa"),
           item.totalPieces ?? "0",
+          item.receiverName ?? "—",
           statusLabels[item.status],
         ]),
       });
@@ -107,17 +109,16 @@ export function ShipmentsPage({ profile }) {
             )}
           </div>
         </div>
-        <div className="toolbar panel-pad">
-          <label>
-            جست‌وجوی محموله
-            <input
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(0);
-              }}
-            />
-          </label>
+        <div className="shipment-search">
+          <input
+            aria-label="جست‌وجوی محموله"
+            placeholder="جست‌وجوی محموله…"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(0);
+            }}
+          />
         </div>
         {(error || shipments.error) && (
           <p role="alert" className="panel-pad">
@@ -130,11 +131,10 @@ export function ShipmentsPage({ profile }) {
               <tr>
                 <th>شمارهٔ محموله</th>
                 <th>تأمین‌کننده</th>
-                <th>انبار</th>
                 <th>تاریخ ورود</th>
                 <th>بارنامه / سفارش خرید</th>
                 <th>پالت</th>
-                <th>کارتن ثبت‌شده / بارنامه</th>
+                <th>کارتن (ثبت / بارنامه)</th>
                 <th>قطعات</th>
                 <th>دریافت‌کننده</th>
                 <th>وضعیت</th>
@@ -148,8 +148,7 @@ export function ShipmentsPage({ profile }) {
                       {item.code}
                     </Link>
                   </td>
-                  <td>{item.supplierName}</td>
-                  <td>{item.warehouseName}</td>
+                  <td title={item.warehouseName}>{item.supplierName}</td>
                   <td>{dateLabel.format(new Date(item.createdAt))}</td>
                   <td>
                     {item.waybillNumber}
@@ -160,8 +159,10 @@ export function ShipmentsPage({ profile }) {
                     {item.scannedCartons.toLocaleString("fa")} /{" "}
                     {item.expectedCartons.toLocaleString("fa")}
                   </td>
-                  <td>{item.totalPieces ?? "0"}</td>
-                  <td>{item.createdByName || "—"}</td>
+                  <td>
+                    <bdi>{item.totalPieces ?? "0"}</bdi>
+                  </td>
+                  <td>{item.receiverName ?? "—"}</td>
                   <td>
                     <span
                       className={

@@ -1,6 +1,6 @@
 /** @typedef {{id:string,code:string,name:string,lineId:string,lineName:string}} Station */
 /** @typedef {{id:string,name:string}} Option */
-/** @typedef {{id:string,unitCode:string,modelName:string,orderCode:string,status:string,visitId?:string}} QueueItem */
+/** @typedef {{id:string,unitCode:string,modelName:string,orderCode:string,status:string,visitId?:string,imei?:string}} QueueItem */
 /** @typedef {{items:QueueItem[],count:number,models:Option[],access:{scan:boolean,pdf:boolean}}} Queue */
 /** @typedef {{id:string,unitCode:string,stationCode:string,stationName:string,lineName:string,modelName:string,status:"installing"|"testing"|"transferred",version:number,index:number,enteredName?:string,entryAt:string,completedAt?:string,exitAt?:string}} Visit */
 /** @typedef {{id:string,code:string,name:string,results:string[]}} Test */

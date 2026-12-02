@@ -21,9 +21,20 @@ export function StageQcPage({ pdf }) {
   const [tab, setTab] = useState(/** @type {Tab} */ ("results"));
   const [outcome, setOutcome] = useState("");
   const [search, setSearch] = useState("");
+  const [stationId, setStationId] = useState("");
   const [page, setPage] = useState(0);
   const [revision, reload] = useState(0);
-  const params = new URLSearchParams({ page: String(page), tab, q: search });
+  const params = new URLSearchParams({
+    page: String(page),
+    tab,
+    q: search,
+    stationId,
+  });
+  const stations = useResource(
+    "/assembly/quality-options",
+    /** @type {{id:string,code:string,name:string,lineName:string}[]} */ ([]),
+    0,
+  );
   if (outcome && tab !== "rates") params.set("outcome", outcome);
   const record = useResource(
     tab === "technical"
@@ -56,8 +67,8 @@ export function StageQcPage({ pdf }) {
   const headings = {
     testing: ["گوشی", "مدل", "خط", "ایستگاه", "زمان تکمیل"],
     technical: [],
-    results: ["گوشی", "ایستگاه", "تست", "نتیجه", "تلاش / نسخه", "زمان"],
-    retests: ["گوشی", "ایستگاه", "تست", "نتیجه", "تلاش / نسخه", "زمان"],
+    results: ["زمان", "گوشی", "ایستگاه", "تست", "نتیجه", "تلاش / نسخه"],
+    retests: ["زمان", "گوشی", "ایستگاه", "تست", "نتیجه", "تلاش / نسخه"],
     rates: [
       "تعریف تست",
       "نسخهٔ مسیر",
@@ -69,15 +80,43 @@ export function StageQcPage({ pdf }) {
   };
   return (
     <div className="page-stack">
-      <h1>کنترل کیفیت مرحله‌ای</h1>
+      <header className="page-header">
+        <h1>کنترل کیفیت مرحله‌ای</h1>
+        {pdf && tab !== "testing" && (
+          <button type="button" onClick={() => openPrintPreview()}>
+            PDF
+          </button>
+        )}
+      </header>
       <StatusStrip
         items={[
           {
-            label: "همه نتایج",
+            label: "آزمون‌های انجام‌شده",
             value:
               allResults.loading || allResults.error
                 ? undefined
                 : allResults.data.count,
+          },
+          {
+            label: "نرخ قبولی",
+            value:
+              allResults.loading ||
+              rejected.loading ||
+              reviews.loading ||
+              allResults.error ||
+              rejected.error ||
+              reviews.error ||
+              !allResults.data.count
+                ? undefined
+                : (
+                    (allResults.data.count -
+                      rejected.data.count -
+                      reviews.data.count) /
+                    allResults.data.count
+                  ).toLocaleString("fa-IR", {
+                    style: "percent",
+                    maximumFractionDigits: 1,
+                  }),
           },
           {
             label: "مردود",
@@ -90,10 +129,6 @@ export function StageQcPage({ pdf }) {
             label: "نیازمند بررسی",
             value:
               reviews.loading || reviews.error ? undefined : reviews.data.count,
-          },
-          {
-            label: "صف کنترل کیفیت",
-            value: queue.loading || queue.error ? undefined : queue.data.count,
           },
         ]}
       />
@@ -110,6 +145,11 @@ export function StageQcPage({ pdf }) {
             }}
           >
             {label}
+            {id === "testing" && !queue.loading && !queue.error && (
+              <span className="tab-count">
+                {queue.data.count.toLocaleString("fa-IR")}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -133,32 +173,46 @@ export function StageQcPage({ pdf }) {
               </label>
             )}
             {(tab === "results" || tab === "retests") && (
-              <label>
-                نتیجه{" "}
-                <select
-                  value={outcome}
-                  onChange={(event) => {
-                    setOutcome(event.target.value);
-                    setPage(0);
-                  }}
-                >
-                  <option value="">همه</option>
-                  {Object.entries(outcomes).map(([id, label]) => (
-                    <option key={id} value={id}>
+              <div className="chips" aria-label="نتیجهٔ تست">
+                {Object.entries({ "": "همه", ...outcomes }).map(
+                  ([id, label]) => (
+                    <button
+                      key={id}
+                      aria-pressed={outcome === id}
+                      onClick={() => {
+                        setOutcome(id);
+                        setPage(0);
+                      }}
+                    >
                       {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                    </button>
+                  ),
+                )}
+              </div>
             )}
+            <label>
+              ایستگاه
+              <select
+                value={stationId}
+                disabled={stations.loading || Boolean(stations.error)}
+                onChange={(event) => {
+                  setStationId(event.target.value);
+                  setPage(0);
+                }}
+              >
+                <option value="">همه ایستگاه‌ها</option>
+                {stations.data.map((station) => (
+                  <option key={station.id} value={station.id}>
+                    {station.code} · {station.name} · {station.lineName}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button onClick={() => reload(revision + 1)}>به‌روزرسانی</button>
-            {pdf && tab !== "testing" && (
-              <button onClick={() => openPrintPreview()}>PDF این صفحه</button>
-            )}
           </div>
-          {record.error && (
+          {(record.error || stations.error) && (
             <p className="panel-pad" role="alert">
-              {record.error}
+              {record.error || stations.error}
             </p>
           )}
           {!record.loading && !record.data.count && (
@@ -194,6 +248,7 @@ export function StageQcPage({ pdf }) {
                   if ("attempt" in row)
                     return (
                       <tr key={row.id}>
+                        <td>{new Date(row.at).toLocaleString("fa-IR")}</td>
                         <td>
                           <Link to={"/assembly/visits/" + row.visitId}>
                             {row.unitCode}
@@ -202,12 +257,22 @@ export function StageQcPage({ pdf }) {
                         <td>{row.stationName}</td>
                         <td>{row.testName}</td>
                         <td>
-                          {outcomes[row.outcome]} · {row.answer}
+                          <span
+                            className={
+                              row.outcome === "pass"
+                                ? "badge active"
+                                : row.outcome === "fail"
+                                  ? "badge danger"
+                                  : "badge"
+                            }
+                            title={row.answer}
+                          >
+                            {outcomes[row.outcome]}
+                          </span>
                         </td>
                         <td>
                           {row.attempt} / {row.revision}
                         </td>
-                        <td>{new Date(row.at).toLocaleString("fa-IR")}</td>
                       </tr>
                     );
                   return (

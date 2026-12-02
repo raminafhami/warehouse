@@ -63,10 +63,14 @@ export function InventoryPage({ profile }) {
   const warehouseChoices =
     zone === "finished"
       ? warehouses.filter((item) => item.purpose === "finished")
-      : warehouses;
+      : zone === "materials"
+        ? warehouses.filter((item) => item.purpose !== "finished")
+        : warehouses;
   const locations = options.data.filter((item) => item.kind === "locations");
-  const mapLocations = locations.filter(
-    (item) => !warehouse || item.parentId === warehouse,
+  const mapLocations = locations.filter((item) =>
+    warehouse
+      ? item.parentId === warehouse
+      : warehouseChoices.some((choice) => choice.id === item.parentId),
   );
   const zones = /** @type {Map<string, typeof mapLocations>} */ (new Map());
   for (const item of mapLocations) {
@@ -197,7 +201,8 @@ export function InventoryPage({ profile }) {
               aria-pressed={zone === key}
               onClick={() => {
                 setZone(key);
-                setTab("balances");
+                if (tab !== "map" || (key !== "" && key !== "materials"))
+                  setTab("balances");
                 setPage(0);
                 setWarehouse("");
                 setLocation("");
@@ -217,7 +222,8 @@ export function InventoryPage({ profile }) {
             aria-pressed={tab === key}
             onClick={() => {
               setTab(key);
-              if (key !== "balances") setZone("");
+              if (key !== "balances" && (key !== "map" || zone !== "materials"))
+                setZone("");
               setPage(0);
               setError("");
               setNotice("");

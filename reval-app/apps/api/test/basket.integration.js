@@ -772,6 +772,19 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
     );
     assert.equal(report.count, 1);
     assert.equal(report.items[0].id, failed.result.id);
+    const qcResults = (suffix) =>
+      call("/assembly/results?" + suffix, "GET", undefined, stageAuditor);
+    assert.equal(
+      (await success(qcResults("outcome=fail&stationId=" + station.id), 200))
+        .count,
+      1,
+    );
+    assert.equal(
+      (await success(qcResults("outcome=fail&stationId=" + station2.id), 200))
+        .count,
+      0,
+    );
+    assert.equal((await qcResults("stationId=invalid")).status, 400);
     const rate = await success(
       call("/assembly/results?tab=rates", "GET", undefined, stageAuditor),
       200,
@@ -1055,6 +1068,14 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
       warehouseId: outputWarehouse.id,
     });
     const cartons = "/finished/cartons";
+    const packingQueue = () =>
+      call("/finished/packing-queue", "GET", undefined, outputActor);
+    assert.deepEqual(
+      (await success(packingQueue(), 200)).map(
+        ({ modelId, colorId, count }) => [modelId, colorId, count],
+      ),
+      [[model.id, color.id, 1]],
+    );
     const createOutput = () =>
       success(
         call(
@@ -1098,6 +1119,7 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
     assert.deepEqual(contention.map((row) => row.status).sort(), [201, 409]);
     if (contention[0].status === 201) main = contention[0].data;
     else [main, spare] = [contention[1].data, main];
+    assert.deepEqual(await success(packingQueue(), 200), []);
     assert.equal(
       (await change(spare, "scan", { code: entryCode })).status,
       409,
@@ -1781,6 +1803,12 @@ test("Baskets preserve BOM, confirm both kinds of label, reconcile custody, rece
     assert.equal(weekMetrics.quality.length, todayMetrics.quality.length + 1);
     assert.equal(todayMetrics.finishedStock, weekMetrics.finishedStock);
     assert.equal((await call("/dashboard?period=0")).status, 400);
+    const overview = await insights("/reports/overview?lineId=" + line.id);
+    assert.ok(overview.productionByLine.some((row) => row.group === line.name));
+    assert.equal(
+      overview.production.reduce((sum, row) => sum + row.value, 0),
+      overview.productionByLine.reduce((sum, row) => sum + row.value, 0),
+    );
     const tehran = dayWindow(1, new Date("2026-11-20T20:29:59Z"));
     assert.equal(tehran.$gte.toISOString(), "2026-11-19T20:30:00.000Z");
     assert.equal(tehran.$lt.toISOString(), "2026-11-20T20:30:00.000Z");

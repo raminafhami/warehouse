@@ -98,7 +98,45 @@ export function defectsRouter(identity, authenticate, audit) {
         .toArray(),
       store.defects.countDocuments(filter),
     ]);
-    reply(res, { items: items.map(publicRow), count });
+    const visitIds = [...new Set(items.map(({ visitId }) => visitId))].map(
+      objectId,
+    );
+    const partIds = [
+      ...new Set(items.flatMap(({ partId }) => (partId ? [partId] : []))),
+    ].map(objectId);
+    const actorIds = [...new Set(items.map(({ actorId }) => actorId))].map(
+      objectId,
+    );
+    const [visits, parts, authors] = await Promise.all([
+      store.visits
+        .find({ _id: { $in: visitIds } }, { projection: { stationName: 1 } })
+        .toArray(),
+      store.parts
+        .find(
+          { _id: { $in: partIds } },
+          { projection: { code: 1, skuCode: 1 } },
+        )
+        .toArray(),
+      identity.users
+        .find({ _id: { $in: actorIds } }, { projection: { name: 1 } })
+        .toArray(),
+    ]);
+    const stations = new Map(
+      visits.map(({ _id, stationName }) => [String(_id), stationName]),
+    );
+    const labels = new Map(
+      parts.map(({ _id, code, skuCode }) => [String(_id), { code, skuCode }]),
+    );
+    const names = new Map(authors.map(({ _id, name }) => [String(_id), name]));
+    reply(res, {
+      items: items.map((row) => ({
+        ...publicRow(row),
+        stationName: stations.get(row.visitId) ?? null,
+        part: labels.get(row.partId ?? "") ?? null,
+        actorName: names.get(row.actorId) ?? null,
+      })),
+      count,
+    });
   });
 
   router.get("/cases/:id", async (req, res) => {

@@ -180,7 +180,12 @@ export function AssemblyPage({ receive }) {
       <div className="split-detail">
         <section className="panel">
           <div className="panel-heading">
-            <h2>صف ایستگاه</h2>
+            <h2>صف ایستگاه {station && <bdi>{station.code}</bdi>}</h2>
+            {!queue.loading && !queue.error && (
+              <span className="badge">
+                {queue.data.count.toLocaleString("fa")} گوشی
+              </span>
+            )}
           </div>
           <div className="toolbar panel-pad">
             <label>
@@ -205,9 +210,6 @@ export function AssemblyPage({ receive }) {
           </div>
           {station && (
             <>
-              <h2 className="panel-pad">
-                {station.lineName} · {station.name}
-              </h2>
               {queue.data.access?.scan && (
                 <form className="toolbar panel-pad" onSubmit={enter}>
                   <label>
@@ -234,10 +236,11 @@ export function AssemblyPage({ receive }) {
                 {queue.data.items.map((row) => {
                   const entry = (
                     <>
-                      <bdi>{row.unitCode}</bdi>
+                      <bdi>{row.imei ?? row.unitCode}</bdi>
                       <span className="badge">{stages[row.status]}</span>
                       <small>
-                        {row.modelName} · <bdi>{row.orderCode}</bdi>
+                        {row.modelName} · <bdi>{row.unitCode}</bdi> ·{" "}
+                        <bdi>{row.orderCode}</bdi>
                       </small>
                     </>
                   );

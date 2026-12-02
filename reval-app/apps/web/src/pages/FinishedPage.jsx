@@ -22,9 +22,10 @@ const tabs = {
 const statuses = { open: "باز", closed: "بسته", placed: "جانمایی‌شده" };
 /** @typedef {{id:string,code:string,modelName:string,colorName:string,capacity:number,version:number,members:{unitId:string,unitCode:string,numbers:string[]}[],status:keyof typeof statuses,labelVersion?:number,locationName?:string,allocatedCount?:number}} Carton */
 /** @typedef {{id:string,name:string}} Option */
+/** @typedef {{modelId:string,colorId:string,modelName:string,colorName:string,count:number}} PackingGroup */
 
-/** @param {{done:(id:string)=>void,close:()=>void}} props */
-function NewCarton({ done, close }) {
+/** @param {{done:(id:string)=>void,close:()=>void,group:PackingGroup|null}} props */
+function NewCarton({ done, close, group }) {
   const options = useResource(
     "/finished/options",
     /** @type {{warehouses:(Option&{canCreate:boolean})[],models:(Option&{colorIds:string[]})[],colors:Option[]}} */ ({
@@ -34,7 +35,7 @@ function NewCarton({ done, close }) {
     }),
     0,
   );
-  const [model, setModel] = useState(""),
+  const [model, setModel] = useState(group?.modelId ?? ""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const command = useCommand();
@@ -93,7 +94,12 @@ function NewCarton({ done, close }) {
         </label>
         <label>
           رنگ{" "}
-          <select key={model} name="colorId" required>
+          <select
+            key={model + ":" + options.loading}
+            name="colorId"
+            defaultValue={model === group?.modelId ? group.colorId : ""}
+            required
+          >
             <option value="">انتخاب کنید</option>
             {options.data.colors
               .filter((row) => colorIds.includes(row.id))
@@ -128,6 +134,7 @@ export function FinishedPage({ canCreate }) {
     [query, setQuery] = useState(""),
     [page, setPage] = useState(0),
     [open, setOpen] = useState(false);
+  const [group, setGroup] = useState(/** @type {PackingGroup|null} */ (null));
   const [params, setParams] = useSearchParams();
   const selectedTab = params.get("tab");
   const tab =
@@ -136,6 +143,11 @@ export function FinishedPage({ canCreate }) {
       : "packing";
   const [revision, reload] = useState(0);
   const navigate = useNavigate();
+  const ready = useResource(
+    tab === "packing" ? "/finished/packing-queue" : null,
+    /** @type {PackingGroup[]} */ ([]),
+    revision,
+  );
   const record = useResource(
     "/finished/cartons?" +
       new URLSearchParams({ tab, by, q: query, page: String(page) }),
@@ -180,108 +192,166 @@ export function FinishedPage({ canCreate }) {
         ))}
       </div>
       <div className={tab === "packing" ? "split-detail" : undefined}>
-        <section className="panel panel-pad page-stack">
-          <h2>{tabs[tab]}</h2>
-          <div className="toolbar">
-            <label>
-              جستجو بر اساس{" "}
-              <select
-                value={by}
-                onChange={(event) => {
-                  setBy(event.target.value);
-                  setPage(0);
-                }}
-              >
-                <option value="code">کارتن</option>
-                <option value="imei">IMEI</option>
-              </select>
-            </label>
-            <label>
-              عبارت جستجو{" "}
-              <input
-                dir="ltr"
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setPage(0);
-                }}
-              />
-            </label>
-            {tab === "packing" && canCreate && (
-              <button onClick={() => setOpen(true)}>کارتن ۹تایی جدید</button>
-            )}
-            {tab === "stock" && record.data.canPrint && (
-              <button onClick={() => openPrintPreview()}>
-                PDF موجودی محصول
-              </button>
-            )}
-          </div>
-          {record.error && <p role="alert">{record.error}</p>}
-          {!record.loading && !record.data.count && <p>کارتنی پیدا نشد.</p>}
+        <div className="page-stack">
           {tab === "packing" && (
-            <ul className="record-list">
-              {record.data.items.map((row) => (
-                <li key={row.id}>
-                  <Link
-                    to={"?carton=" + row.id}
-                    aria-current={selectedId === row.id ? "true" : undefined}
+            <section className="panel">
+              <header className="panel-heading">
+                <h2>جعبه‌های آماده کارتن‌بندی</h2>
+              </header>
+              {ready.loading && (
+                <p className="panel-pad" role="status">
+                  در حال دریافت صف…
+                </p>
+              )}
+              {ready.error && (
+                <p className="panel-pad" role="alert">
+                  {ready.error}
+                </p>
+              )}
+              {!ready.loading && !ready.error && !ready.data.length && (
+                <p className="panel-pad">جعبه‌ای در انتظار کارتن‌بندی نیست.</p>
+              )}
+              <ul className="record-list">
+                {ready.data.map((item) => (
+                  <li
+                    className="record-static"
+                    key={item.modelId + ":" + item.colorId}
                   >
-                    <bdi>{row.code}</bdi>
-                    <span className="badge">
-                      {row.members.length.toLocaleString("fa-IR")} از{" "}
-                      {row.capacity.toLocaleString("fa-IR")}
+                    <strong>{item.modelName}</strong>
+                    <span className="badge warn">
+                      {item.count.toLocaleString("fa")} جعبه
                     </span>
-                    <small>
-                      {row.modelName} · {row.colorName}
-                    </small>
-                  </Link>
-                </li>
-              ))}
-            </ul>
+                    <small>{item.colorName}</small>
+                    {canCreate && (
+                      <button
+                        className="record-action"
+                        onClick={() => {
+                          setGroup(item);
+                          setOpen(true);
+                        }}
+                      >
+                        کارتن جدید
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
-          {tab !== "packing" && (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>کارتن</th>
-                    <th>مدل و رنگ</th>
-                    <th>تعداد</th>
-                    {tab === "stock" && <th>آزاد / تخصیص‌یافته</th>}
-                    <th>وضعیت</th>
-                    <th>موقعیت</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {record.data.items.map((row) => (
-                    <tr key={row.id}>
-                      <td>
-                        <Link to={"/finished/cartons/" + row.id}>
-                          {row.code}
-                        </Link>
-                      </td>
-                      <td>
-                        {row.modelName} · {row.colorName}
-                      </td>
-                      <td>
-                        {row.members.length} / {row.capacity}
-                      </td>
-                      {tab === "stock" && (
-                        <td>
-                          {row.members.length - (row.allocatedCount ?? 0)} /{" "}
-                          {row.allocatedCount ?? 0}
-                        </td>
-                      )}
-                      <td>{statuses[row.status]}</td>
-                      <td>{row.locationName ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <section className="panel panel-pad page-stack">
+            <h2>{tab === "packing" ? "کارتن‌های در جریان" : tabs[tab]}</h2>
+            <div className="toolbar">
+              <label>
+                جستجو بر اساس{" "}
+                <select
+                  value={by}
+                  onChange={(event) => {
+                    setBy(event.target.value);
+                    setPage(0);
+                  }}
+                >
+                  <option value="code">کارتن</option>
+                  <option value="imei">IMEI</option>
+                </select>
+              </label>
+              <label>
+                عبارت جستجو{" "}
+                <input
+                  dir="ltr"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setPage(0);
+                  }}
+                />
+              </label>
+              {tab === "packing" && canCreate && (
+                <button
+                  onClick={() => {
+                    setGroup(null);
+                    setOpen(true);
+                  }}
+                >
+                  کارتن ۹تایی جدید
+                </button>
+              )}
+              {tab === "stock" && record.data.canPrint && (
+                <button onClick={() => openPrintPreview()}>
+                  PDF موجودی محصول
+                </button>
+              )}
             </div>
-          )}
-          <Pagination page={page} count={record.data.count} onPage={setPage} />
-        </section>
+            {record.error && <p role="alert">{record.error}</p>}
+            {!record.loading && !record.data.count && <p>کارتنی پیدا نشد.</p>}
+            {tab === "packing" && (
+              <ul className="record-list">
+                {record.data.items.map((row) => (
+                  <li key={row.id}>
+                    <Link
+                      to={"?carton=" + row.id}
+                      aria-current={selectedId === row.id ? "true" : undefined}
+                    >
+                      <bdi>{row.code}</bdi>
+                      <span className="badge">
+                        {row.members.length.toLocaleString("fa-IR")} از{" "}
+                        {row.capacity.toLocaleString("fa-IR")}
+                      </span>
+                      <small>
+                        {row.modelName} · {row.colorName}
+                      </small>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {tab !== "packing" && (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>کارتن</th>
+                      <th>مدل و رنگ</th>
+                      <th>تعداد</th>
+                      {tab === "stock" && <th>آزاد / تخصیص‌یافته</th>}
+                      <th>وضعیت</th>
+                      <th>موقعیت</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {record.data.items.map((row) => (
+                      <tr key={row.id}>
+                        <td>
+                          <Link to={"/finished/cartons/" + row.id}>
+                            {row.code}
+                          </Link>
+                        </td>
+                        <td>
+                          {row.modelName} · {row.colorName}
+                        </td>
+                        <td>
+                          {row.members.length} / {row.capacity}
+                        </td>
+                        {tab === "stock" && (
+                          <td>
+                            {row.members.length - (row.allocatedCount ?? 0)} /{" "}
+                            {row.allocatedCount ?? 0}
+                          </td>
+                        )}
+                        <td>{statuses[row.status]}</td>
+                        <td>{row.locationName ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <Pagination
+              page={page}
+              count={record.data.count}
+              onPage={setPage}
+            />
+          </section>
+        </div>
         {tab === "packing" &&
           (selectedId ? (
             <CartonDetail
@@ -299,8 +369,13 @@ export function FinishedPage({ canCreate }) {
       </div>
       {open && (
         <NewCarton
+          group={group}
           close={() => setOpen(false)}
-          done={(id) => navigate("/finished/cartons/" + id)}
+          done={(id) => {
+            setOpen(false);
+            reload((value) => value + 1);
+            void navigate("/finished?carton=" + id);
+          }}
         />
       )}
     </div>
@@ -381,30 +456,46 @@ export function CartonDetail({ selectedId, onUpdated }) {
           <p role="alert">{error || loadError}</p>
         )}
         {open && access.scan && (
-          <form
-            className="toolbar"
-            onSubmit={(event) => void submit("scan", event)}
-          >
-            <label>
-              بارکد جعبهٔ گوشی <input name="code" required dir="ltr" />
-            </label>
-            <button disabled={blocked || full}>افزودن به کارتن</button>
-          </form>
+          <>
+            <h2>۱. اسکن جعبه‌ها</h2>
+            <ol className="carton-slots" aria-label="ظرفیت کارتن">
+              {Array.from({ length: carton.capacity }, (_, index) => (
+                <li key={index} data-filled={index < carton.members.length}>
+                  {(index + 1).toLocaleString("fa")}
+                </li>
+              ))}
+            </ol>
+            <form
+              className="toolbar carton-scan"
+              onSubmit={(event) => void submit("scan", event)}
+            >
+              <label>
+                بارکد جعبهٔ گوشی <input name="code" required dir="ltr" />
+              </label>
+              <button className="primary" disabled={blocked || full}>
+                افزودن
+              </button>
+            </form>
+          </>
         )}
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
-                <th>گوشی</th>
-                <th>IMEI</th>
+                <th>#</th>
+                <th>IMEI1</th>
+                <th>IMEI2</th>
                 {open && access.remove && <th>عملیات</th>}
               </tr>
             </thead>
             <tbody>
-              {carton.members.map((row) => (
+              {carton.members.map((row, index) => (
                 <tr key={row.unitId}>
-                  <td>{row.unitCode}</td>
-                  <td dir="ltr">{row.numbers.join(" / ")}</td>
+                  <td title={row.unitCode}>
+                    {(index + 1).toLocaleString("fa")}
+                  </td>
+                  <td dir="ltr">{row.numbers[0]}</td>
+                  <td dir="ltr">{row.numbers[1] ?? "—"}</td>
                   {open && access.remove && (
                     <td>
                       <button

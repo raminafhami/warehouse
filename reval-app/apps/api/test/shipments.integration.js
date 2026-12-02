@@ -394,6 +394,12 @@ test("shipment scopes, waybill validity, cartoning, receipt replay and quarantin
     assert.equal(refreshed.shipment.status, "discrepancy");
     assert.equal(refreshed.shipment.discrepancy.countDifference, -1);
     assert.equal(refreshed.cartons.length, 2);
+    const shipmentList = await call("/shipments?status=discrepancy");
+    const listRow = shipmentList.result.data.find(
+      (item) => item.id === refreshed.shipment.id,
+    );
+    assert.equal(listRow.totalPieces, "7");
+    assert.ok(listRow.receiverName);
     const scopedReaderPassword = secret();
     const reader = await call("/users", "POST", {
       name: "Same warehouse",

@@ -198,6 +198,9 @@ export function MasterPage({ profile }) {
                     onClick={() => selectModel(item.id)}
                   >
                     <strong>{item.name}</strong>
+                    <span className={item.active ? "badge active" : "badge"}>
+                      {item.active ? "فعال" : "غیرفعال"}
+                    </span>
                     <small>
                       <bdi>{item.code}</bdi>
                     </small>
@@ -312,10 +315,28 @@ export function MasterPage({ profile }) {
                       <button onClick={() => setLabel(model)}>بارکد</button>
                     )}
                   </div>
-                  {model.data.brand && <p>برند {model.data.brand}</p>}
-                  {model.data.accessories?.length > 0 && (
-                    <p>اقلام داخل جعبه {model.data.accessories.join("، ")}</p>
-                  )}
+                  <dl className="master-model-fields">
+                    <div>
+                      <dt>برند</dt>
+                      <dd>{model.data.brand || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt>مشخصات فنی</dt>
+                      <dd>{model.data.specification || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt>تعداد IMEI</dt>
+                      <dd>
+                        {Number(model.data.imeiSlots).toLocaleString("fa")}
+                      </dd>
+                    </div>
+                    {model.data.accessories?.length > 0 && (
+                      <div>
+                        <dt>اقلام داخل جعبه</dt>
+                        <dd>{model.data.accessories.join("، ")}</dd>
+                      </div>
+                    )}
+                  </dl>
                 </section>
                 <Versions key={model.id} model={model} editable={editAllowed} />
               </>

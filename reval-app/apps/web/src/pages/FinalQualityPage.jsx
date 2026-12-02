@@ -55,7 +55,7 @@ export function FinalQualityPage() {
       <div className="tabs">
         {
           /** @type {const} */ ([
-            ["testing", "صف کنترل کیفیت نهایی"],
+            ["testing", "تست نهایی"],
             ["packing", "بسته‌بندی و برچسب جعبه"],
           ]).map(([key, title]) => (
             <button
@@ -67,6 +67,16 @@ export function FinalQualityPage() {
               }}
             >
               {title}
+              {!record.loading && !record.error && (
+                <span className="tab-count">
+                  {(key === "testing"
+                    ? (record.data.statuses.testing ?? 0) +
+                      (record.data.statuses.rework ?? 0)
+                    : (record.data.statuses.passed ?? 0) +
+                      (record.data.statuses.packed ?? 0)
+                  ).toLocaleString("fa")}
+                </span>
+              )}
             </button>
           ))
         }
@@ -222,15 +232,37 @@ export function FinalQualityDetail({ selectedId, onUpdated }) {
     <div className="page-stack">
       <h1>کیفیت نهایی · {unit.code}</h1>
       {!selectedId && <Link to="/final-qc">صف کیفیت نهایی</Link>}
+      <section className="panel panel-pad">
+        <dl className="basket-summary-fields">
+          {unit.numbers.map((number, index) => (
+            <div key={number}>
+              <dt>IMEI{index + 1}</dt>
+              <dd>
+                <bdi>{number}</bdi>
+              </dd>
+            </div>
+          ))}
+          <div>
+            <dt>مدل · رنگ</dt>
+            <dd>
+              {unit.modelName} · {unit.colorName}
+            </dd>
+          </div>
+          <div>
+            <dt>خط تولید</dt>
+            <dd>{unit.lineName}</dd>
+          </div>
+          <div>
+            <dt>وضعیت</dt>
+            <dd>{statusLabels[status]}</dd>
+          </div>
+        </dl>
+      </section>
       <section
         className={
           status === "passed" ? "page-stack" : "panel panel-pad page-stack"
         }
       >
-        <p className={status === "passed" ? "panel panel-pad" : undefined}>
-          {unit.modelName} · {unit.colorName} · {unit.lineName} ·{" "}
-          {statusLabels[status]}
-        </p>
         {(error || loadError) && <p role="alert">{error || loadError}</p>}
         {status === "testing" && (
           <>
@@ -238,10 +270,18 @@ export function FinalQualityDetail({ selectedId, onUpdated }) {
             {Object.entries(checks).map(([item, label]) => {
               const test = current.find((row) => row.item === item);
               return (
-                <div className="toolbar" key={item}>
+                <div className="toolbar quality-check-row" key={item}>
                   <span>{label}</span>
                   {test ? (
-                    <strong>{test.outcome === "pass" ? "قبول" : "رد"}</strong>
+                    <strong
+                      className={
+                        test.outcome === "pass"
+                          ? "badge active"
+                          : "badge danger"
+                      }
+                    >
+                      {test.outcome === "pass" ? "قبول" : "رد"}
+                    </strong>
                   ) : access.check ? (
                     <>
                       <button

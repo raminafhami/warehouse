@@ -624,15 +624,16 @@ tbody tr:hover {
   gap: 6px;
 }
 .chips button {
-  border-radius: 999px;
+  border-radius: 7px;
   padding: 3px 12px;
   background: var(--card);
   border-color: var(--line);
 }
 .chips button[aria-pressed="true"] {
-  border-color: var(--brand);
-  background: var(--brand-50);
-  color: var(--brand-700);
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+  box-shadow: 0 2px 6px var(--brand-glow);
   font-weight: 700;
 }
 .status-strip {
@@ -840,11 +841,183 @@ tbody tr:hover {
   text-decoration: none;
   padding: 3px 10px;
 }
-.trace-search label:first-child {
+.trace-search input[name="q"] {
   flex: 1 1 240px;
+  width: auto;
+  min-width: 0;
+  min-height: 48px;
+  border-color: var(--brand);
+}
+.trace-search button.primary {
+  min-height: 48px;
+  padding-inline: 20px;
 }
 .trace-search {
-  align-items: flex-end;
+  align-items: center;
+}
+.trace-filter {
+  flex-basis: 100%;
+  max-width: 280px;
+}
+.trace-demo {
+  margin-block-start: 6px;
+  font-size: 11px;
+}
+.trace-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 230px;
+}
+.trace-shortcuts .chips {
+  justify-content: center;
+}
+.filter-controls {
+  margin-inline-start: auto;
+}
+.shipment-search {
+  max-width: 250px;
+  margin: 0 14px 10px;
+}
+.filter-controls :is(input, select) {
+  width: auto;
+  max-width: 100%;
+}
+.list-filters label {
+  min-width: 100px;
+  flex: 1 1 100px;
+}
+.report-detail-heading {
+  justify-content: space-between;
+}
+.master-model-fields {
+  margin: 8px 0 0;
+}
+.master-model-fields > div {
+  display: grid;
+  grid-template-columns: minmax(100px, 24%) minmax(0, 1fr);
+  border-block-start: 1px solid var(--line-2);
+  gap: 12px;
+  padding-block: 6px;
+}
+.master-model-fields dd {
+  margin: 0;
+  font-weight: 650;
+  white-space: pre-line;
+}
+.audit-changes {
+  display: flex;
+  gap: 12px;
+}
+.audit-changes pre {
+  max-width: 300px;
+  max-height: 240px;
+  overflow: auto;
+  text-align: left;
+}
+.tab-count {
+  margin-inline-start: 5px;
+  border-radius: 999px;
+  padding-inline: 5px;
+  background: var(--soft);
+}
+.badge.danger {
+  color: var(--bad);
+  background: var(--bad-bg);
+}
+.basket-summary-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0 0 10px;
+}
+.basket-quick-select {
+  margin-block: 0 12px;
+}
+.basket-quick-select a {
+  padding: 3px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--ink);
+  text-decoration: none;
+}
+.basket-quick-select a[aria-current="true"] {
+  background: var(--ink);
+  color: #fff;
+}
+.basket-summary-fields dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+.basket-summary-fields dd {
+  margin: 0;
+  font-weight: 650;
+}
+.quality-check-row {
+  padding: 8px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+}
+.quality-check-row > span:first-child {
+  flex: 1 1 150px;
+}
+.basket-summary progress {
+  accent-color: var(--brand-600);
+}
+.basket-imei p {
+  margin-block-end: 4px;
+}
+.basket-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 30%);
+  align-items: start;
+  gap: 14px;
+}
+.basket-workspace > * {
+  min-width: 0;
+}
+.basket-scan {
+  border-color: var(--brand);
+}
+.basket-workspace .selected-row {
+  background: var(--brand-50);
+}
+.record-list .record-action {
+  grid-column: 2;
+  justify-self: end;
+  width: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  padding: 3px 8px;
+}
+.carton-slots {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 5px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.carton-slots li {
+  border: 1px dashed var(--line-strong);
+  border-radius: 5px;
+  padding: 3px;
+  text-align: center;
+  color: var(--muted);
+}
+.carton-slots li[data-filled="true"] {
+  color: var(--brand-700);
+  background: var(--brand-50);
+  border: 1px solid var(--brand);
+}
+.carton-scan label {
+  flex: 1 1 200px;
+}
+@media (max-width: 800px) {
+  .basket-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .print-preview {
   width: min(92vw, 940px);

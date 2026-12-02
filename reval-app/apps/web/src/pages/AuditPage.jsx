@@ -52,14 +52,21 @@ export function AuditPage({ exportAllowed }) {
   const [search, setSearch] = useState("");
   const [module, setModule] = useState("");
   const [result, setResult] = useState("");
+  const [actorId, setActorId] = useState("");
   const [printError, setPrintError] = useState("");
   const query = new URLSearchParams({
     page: String(page),
     q: search,
     module,
     result,
+    actorId,
   });
   const events = useResource("/audit?" + query, empty, 0);
+  const actors = useResource(
+    "/audit/actors",
+    /** @type {{id:string,name:string}[]} */ ([]),
+    0,
+  );
   const successes = useResource("/audit?size=1&result=success", empty, 0);
   const rejections = useResource("/audit?size=1&result=rejected", empty, 0);
 
@@ -114,51 +121,70 @@ export function AuditPage({ exportAllowed }) {
       />
       <section className="panel">
         <div className="toolbar panel-pad">
-          <label>
-            نتیجه
+          <div className="chips" aria-label="نتیجهٔ عملیات">
+            {Object.entries({
+              "": "همه",
+              success: "موفق",
+              rejected: "ردشده",
+            }).map(([id, label]) => (
+              <button
+                key={id}
+                aria-pressed={result === id}
+                onClick={() => {
+                  setResult(id);
+                  setPage(0);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="toolbar filter-controls">
             <select
-              value={result}
-              onChange={(e) => {
-                setResult(e.target.value);
-                setPage(0);
-              }}
-            >
-              <option value="">همه</option>
-              <option value="success">موفق</option>
-              <option value="rejected">ردشده</option>
-            </select>
-          </label>
-          <label>
-            بخش
-            <select
+              aria-label="بخش"
               value={module}
-              onChange={(e) => {
-                setModule(e.target.value);
+              onChange={(event) => {
+                setModule(event.target.value);
                 setPage(0);
               }}
             >
-              <option value="">همهٔ بخش‌ها</option>
+              <option value="">همه بخش‌ها</option>
               {Object.entries(moduleNames).map(([key, name]) => (
                 <option key={key} value={key}>
                   {name}
                 </option>
               ))}
             </select>
-          </label>
-          <label>
-            رکورد، کاربر یا عملیات
+            <select
+              aria-label="کاربر"
+              value={actorId}
+              disabled={actors.loading || Boolean(actors.error)}
+              onChange={(event) => {
+                setActorId(event.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="">همه کاربران</option>
+              {actors.data.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
             <input
+              aria-label="رکورد، کاربر یا عملیات"
+              placeholder="رکورد یا عملیات…"
               value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
+              onChange={(event) => {
+                setSearch(event.target.value);
                 setPage(0);
               }}
             />
-          </label>
+          </div>
         </div>
-        {(events.error || printError) && (
+        {(events.error || actors.error || printError) && (
           <p className="panel-pad" role="alert">
-            {events.error || printError}
+            {events.error || actors.error || printError}
           </p>
         )}
         <div className="table-scroll">
@@ -170,7 +196,7 @@ export function AuditPage({ exportAllowed }) {
                 <th>بخش</th>
                 <th>عملیات</th>
                 <th>رکورد مرتبط</th>
-                <th>تغییرات</th>
+                <th>قبلی ← جدید</th>
                 <th>نتیجه</th>
               </tr>
             </thead>
@@ -188,13 +214,20 @@ export function AuditPage({ exportAllowed }) {
                     {item.before || item.after ? (
                       <details>
                         <summary>مشاهده</summary>
-                        <pre dir="ltr">
-                          {JSON.stringify(
-                            { before: item.before, after: item.after },
-                            null,
-                            2,
-                          )}
-                        </pre>
+                        <div className="audit-changes">
+                          <div>
+                            <strong>قبلی</strong>
+                            <pre dir="ltr">
+                              {JSON.stringify(item.before ?? null, null, 2)}
+                            </pre>
+                          </div>
+                          <div>
+                            <strong>جدید</strong>
+                            <pre dir="ltr">
+                              {JSON.stringify(item.after ?? null, null, 2)}
+                            </pre>
+                          </div>
+                        </div>
                       </details>
                     ) : (
                       "—"

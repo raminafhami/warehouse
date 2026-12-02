@@ -1,7 +1,7 @@
 /** @typedef {{id:string,name:string,code:string}} Option */
 /** @typedef {Option & {imeiSlots:number,colorIds:string[]}} Model */
 /** @typedef {{models:Model[],lines:Option[],colors:Option[],canImport:boolean,canViewImports:boolean,demo:boolean}} Options */
-/** @typedef {{id:string,modelName:string,numbers:string[],row:number,status:"free"|"allocated"|"void",hamtaStatus?:HamtaStatus,hasError?:boolean}} Pair */
+/** @typedef {{id:string,modelName:string,numbers:string[],row:number,status:"free"|"allocated"|"void",hamtaStatus?:HamtaStatus,hasError?:boolean,unitCode?:string|null,unitId?:string|null,latestMilestoneAt?:string}} Pair */
 /** @typedef {{id:string,code:string,modelName:string,colorName:string,lineName:string,count:number,allocated:number,replacementDue:number,bomRevision:number,routingRevision:number}} Order */
 /** @typedef {"pending"|"submitted"|"activated"|"error"} HamtaStatus */
 /** @typedef {{id:string,code:string,orderCode:string,modelName:string,lineName:string,numbers:string[],state:"allocated"|"released"|"void",printedAt?:string,qcPassedAt?:string,imeiError?:string,hamtaStatus?:HamtaStatus,trackingCode?:string,evidenceFile?:{id:string,name:string},hamtaReason?:string,canApprove?:boolean,version:number}} Unit */

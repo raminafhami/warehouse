@@ -310,6 +310,13 @@ a.kpi:hover {
 .chart-bars.vertical .chart-track i {
   width: 100%;
 }
+.chart-bars.vertical.stacked .chart-track {
+  flex-direction: column-reverse;
+}
+.chart-bars.vertical.stacked .chart-track i {
+  flex: 0 0 auto;
+  border-radius: 0;
+}
 .chart-legend {
   margin-block-start: 10px;
   color: var(--muted);
