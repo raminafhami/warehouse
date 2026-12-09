@@ -85,11 +85,9 @@ export function BomFields({ skus, stations, initial = [] }) {
 export function bomFromForm(form) {
   const quantities = form.getAll("bomQuantity");
   const stations = form.getAll("bomStation");
-  return form
-    .getAll("bomSku")
-    .map((skuId, index) => ({
-      skuId,
-      quantity: quantities[index],
-      stationCode: stations[index],
-    }));
+  return form.getAll("bomSku").map((skuId, index) => ({
+    skuId,
+    quantity: quantities[index],
+    stationCode: stations[index],
+  }));
 }

@@ -21,6 +21,7 @@ export default defineConfig([
           "FormData",
           "File",
           "HTMLInputElement",
+          "HTMLTextAreaElement",
           "fetch",
           "process",
           "URL",
