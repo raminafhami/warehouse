@@ -1,11 +1,24 @@
-import { openPrintPreview } from "../components/PrintPreview.jsx";
+import "../imei/imei.css";
+import { openReportPrintPreview } from "../components/PrintPreview.jsx";
 import { useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { Pagination } from "../components/Pagination.jsx";
-import { StatusStrip } from "../components/StatusStrip.jsx";
 import { useResource } from "../components/useResource.js";
 import { errorMessage, request } from "../request/identity.js";
-import { emptyOptions, hamtaLabels, pairLabels } from "../imei/api.js";
+import {
+  emptyOptions,
+  hamtaLabels,
+  imeiCount,
+  imeiDate,
+  pairLabels,
+  mismatchLabels,
+} from "../imei/api.js";
+import {
+  ImeiOrderRow,
+  ImeiPairRow,
+  imeiHeaders,
+  imeiReport,
+} from "../imei/List.jsx";
 import { ImeiDialog } from "../imei/Dialog.jsx";
 import { ImportEditor, ImportReport, OrderEditor } from "../imei/Editors.jsx";
 import {
@@ -23,12 +36,35 @@ const tabs = /** @type {const} */ ([
   ["orders", "برنامه و دستور تولید"],
 ]);
 const empty = /** @type {{data:Row[],count:number}} */ ({ data: [], count: 0 });
+const zero = {
+  pool: 0,
+  free: 0,
+  allocated: 0,
+  pending: 0,
+  activated: 0,
+  error: 0,
+  hamta: 0,
+  orders: 0,
+};
+const verificationLabels = {
+  "": "همتا: همه",
+  confirmed: "تأیید همتا گرفته",
+  unconfirmed: "بدون تأیید همتا",
+};
+const compactPoolLabels = {
+  ...pairLabels,
+  void: "ابطال",
+  submitted: "ارسال‌شده",
+};
 
 /** @param {{profile:import("../request/identity.js").Profile}} props */
 export function ImeiPage({ profile }) {
-  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const tab = tabs.find(([key]) => key === params.get("tab"))?.[0] ?? "pool";
+  const requestedTab = params.get("tab");
+  const tab =
+    requestedTab === "status"
+      ? "hamta"
+      : (tabs.find(([key]) => key === requestedTab)?.[0] ?? "pool");
   const [q, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const [verification, setVerification] = useState("");
@@ -42,18 +78,19 @@ export function ImeiPage({ profile }) {
   const [ids, setIds] = useState(/** @type {string[]} */ ([]));
   const [editing, setEditing] = useState(/** @type {Unit[]} */ ([]));
   const [error, setError] = useState("");
+  const [printing, setPrinting] = useState(false);
   const options = useResource("/imei/options", emptyOptions, 0);
   const query = new URLSearchParams({
     page: String(page),
     q,
     status,
+    ...(tab === "pool" ? { statusMode: "display" } : {}),
     ...(tab === "pool" && verification ? { verification } : {}),
   });
   const list = useResource("/imei/" + tab + "?" + query, empty, rev);
-  const pool = useResource("/imei/pool?size=1", empty, rev);
-  const free = useResource("/imei/pool?size=1&status=free", empty, rev);
-  const orders = useResource("/imei/orders?size=1", empty, rev);
-  const hamta = useResource("/imei/hamta?size=1", empty, rev);
+  const overview = useResource("/imei/overview", zero, rev);
+  const counts = overview.data;
+  const canTrace = profile.permissions.includes("trace:view");
   const listUnits = list.data.data.filter((row) => "orderCode" in row);
   const selected = listUnits.filter((row) => ids.includes(row.id));
   const eligible = selected.every(
@@ -68,36 +105,59 @@ export function ImeiPage({ profile }) {
     setIds([]);
   };
   async function print() {
+    setPrinting(true);
+    setError("");
     try {
-      await request("/imei/" + tab + "/export?" + query);
-      openPrintPreview();
+      const filters = new URLSearchParams(query);
+      filters.delete("page");
+      filters.set("all", "true");
+      /** @type {{data:Row[]}} */
+      const result = await request("/imei/" + tab + "/export?" + filters);
+      openReportPrintPreview(
+        imeiReport(tab, result.data, [
+          ...(status
+            ? [pairLabels[/** @type {keyof typeof pairLabels} */ (status)]]
+            : []),
+          ...(tab === "pool" && verification
+            ? [
+                verificationLabels[
+                  /** @type {keyof typeof verificationLabels} */ (verification)
+                ],
+              ]
+            : []),
+          ...(q.trim() ? [q.trim()] : []),
+        ]),
+      );
     } catch (cause) {
       setError(errorMessage(cause));
+    } finally {
+      setPrinting(false);
     }
   }
+  if (requestedTab === "incoming-boards" || requestedTab === "mismatches")
+    return <BoardReconciliation key={requestedTab} mode={requestedTab} />;
   return (
-    <>
+    <div className="imei-screen">
       <header className="page-header">
         <h1>مدیریت IMEI و برنامه تولید</h1>
         <div className="toolbar">
           {profile.permissions.includes("imei:pdf") && (
             <button
-              disabled={list.loading || Boolean(list.error)}
+              className="imei-button"
+              disabled={printing || list.loading || Boolean(list.error)}
               onClick={() => void print()}
             >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M6 2h9l5 5v15H6zM14 2v6h6M9 15h1.5a1.5 1.5 0 0 0 0-3H9v5M14 12v5M14 12h2M14 14.5h1.5" />
+              </svg>
               PDF
             </button>
           )}
-          {tab === "pool" && options.data.canImport && (
-            <button className="primary" onClick={() => setPanel("import")}>
-              بارگذاری IMEI مجاز
-            </button>
-          )}
-          {tab === "pool" && options.data.canViewImports && (
-            <button onClick={() => setPanel("imports")}>سوابق ورود</button>
-          )}
-          {options.data.lines.length > 0 && (
-            <button className="primary" onClick={() => setPanel("order")}>
+          {options.data.lines.length > 0 && options.data.models.length > 0 && (
+            <button className="imei-button" onClick={() => setPanel("order")}>
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M5 12h14M12 5v14" />
+              </svg>
               دستور تولید
             </button>
           )}
@@ -116,34 +176,68 @@ export function ImeiPage({ profile }) {
               ثبت گروهی نتیجه
             </button>
           )}
+          {tab === "pool" && options.data.canViewImports && (
+            <button className="imei-button" onClick={() => setPanel("imports")}>
+              سوابق ورود
+            </button>
+          )}
+          {options.data.canImport && options.data.models.length > 0 && (
+            <button
+              className="imei-button primary"
+              onClick={() => setPanel("import")}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM11 17h2" />
+              </svg>
+              بارگذاری IMEI مجاز
+            </button>
+          )}
         </div>
       </header>
-      <StatusStrip
-        items={[
-          {
-            label: "فهرست IMEI مجاز",
-            value: pool.loading || pool.error ? undefined : pool.data.count,
-          },
-          {
-            label: "آزاد",
-            value: free.loading || free.error ? undefined : free.data.count,
-          },
-          {
-            label: "فعال‌سازی همتا",
-            value: hamta.loading || hamta.error ? undefined : hamta.data.count,
-          },
-          {
-            label: "دستور تولید",
-            value:
-              orders.loading || orders.error ? undefined : orders.data.count,
-          },
-        ]}
-      />
-      <div className="tabs catalog-tabs">
+      <div className="toolbar">
+        <button
+          className="imei-button"
+          onClick={() => setParams({ tab: "incoming-boards" })}
+        >
+          IMEI بردهای ورودی
+        </button>
+        <button
+          className="imei-button"
+          onClick={() => setParams({ tab: "mismatches" })}
+        >
+          عدم تطابق IMEI سبد
+        </button>
+      </div>
+      <dl className="panel status-strip imei-status">
+        {[
+          ["IMEI آزاد", counts.free, "", ""],
+          ["تخصیص‌یافته (در تولید)", counts.allocated, "", ""],
+          ["در انتظار ثبت همتا", counts.pending, "پس از QC نهایی", "pending"],
+          ["فعال در همتا", counts.activated, "", ""],
+          [
+            "خطا / پیگیری",
+            counts.error,
+            counts.error ? "نیازمند اقدام" : "بدون خطا",
+            counts.error ? "error" : "quiet",
+          ],
+        ].map(([label, count, hint, tone]) => (
+          <div className={"imei-stat " + tone} key={label}>
+            <dt>{label}</dt>
+            <dd>
+              {typeof count === "number" && !overview.loading && !overview.error
+                ? imeiCount(count)
+                : "—"}
+            </dd>
+            {hint && <dd className="status-hint">{hint}</dd>}
+          </div>
+        ))}
+      </dl>
+      <nav className="imei-tabs" aria-label="مدیریت IMEI">
         {tabs.map(([key, label]) => (
           <button
             key={key}
             aria-pressed={tab === key}
+            className={tab === key ? "active" : ""}
             onClick={() => {
               setParams(key === "pool" ? {} : { tab: key });
               setQuery("");
@@ -154,16 +248,46 @@ export function ImeiPage({ profile }) {
               setError("");
             }}
           >
-            {label}
+            {label}{" "}
+            {!overview.loading && !overview.error && (
+              <span>{imeiCount(counts[key])}</span>
+            )}
           </button>
         ))}
-      </div>
+      </nav>
       <section className="panel">
-        <div className="toolbar panel-pad">
-          {tab !== "orders" && (
-            <div className="chips" aria-label="وضعیت IMEI">
-              {Object.entries({ "": "همه", ...statuses }).map(
-                ([key, label]) => (
+        <div
+          className={
+            "imei-table-heading " +
+            (tab === "orders" ? "imei-orders-heading" : "")
+          }
+        >
+          {tab !== "pool" && (
+            <div>
+              <h2>
+                {tab === "orders"
+                  ? "دستورهای تولید"
+                  : "ثبت گوشی‌های تولیدشده در سامانه همتا"}
+              </h2>
+              {tab === "hamta" && (
+                <p>
+                  گوشی پس از تأیید QC نهایی آماده ثبت است و کد رهگیری در پروندهٔ
+                  گوشی ذخیره می‌شود.
+                </p>
+              )}
+            </div>
+          )}
+          <div className="toolbar imei-filter-bar">
+            {tab !== "orders" && (
+              <div
+                className="imei-segment"
+                role="group"
+                aria-label="وضعیت IMEI"
+              >
+                {Object.entries({
+                  "": "همه",
+                  ...(tab === "pool" ? compactPoolLabels : statuses),
+                }).map(([key, label]) => (
                   <button
                     key={key}
                     aria-pressed={status === key}
@@ -175,42 +299,49 @@ export function ImeiPage({ profile }) {
                   >
                     {label}
                   </button>
-                ),
-              )}
-            </div>
-          )}
-          <div className="toolbar filter-controls">
-            {tab === "pool" && (
-              <select
-                aria-label="تأیید همتا"
-                value={verification}
-                onChange={(event) => {
-                  setVerification(event.target.value);
-                  setPage(0);
-                }}
-              >
-                <option value="">همتا: همه</option>
-                <option value="confirmed">تأیید همتا گرفته</option>
-                <option value="unconfirmed">بدون تأیید همتا</option>
-              </select>
+                ))}
+              </div>
             )}
-            <input
-              aria-label="جست‌وجو"
-              placeholder={
-                tab === "orders" ? "جست‌وجوی دستور…" : "جست‌وجوی IMEI…"
-              }
-              value={q}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setPage(0);
-                setIds([]);
-              }}
-            />
+            <div className="toolbar imei-filter-controls">
+              {tab === "pool" && (
+                <div
+                  className="imei-segment"
+                  role="group"
+                  aria-label="تأیید همتا"
+                >
+                  {Object.entries(verificationLabels).map(([key, label]) => (
+                    <button
+                      key={key}
+                      aria-pressed={verification === key}
+                      onClick={() => {
+                        setVerification(key);
+                        setPage(0);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <input
+                aria-label="جست‌وجو"
+                maxLength={100}
+                placeholder={
+                  tab === "orders" ? "جست‌وجوی دستور…" : "جست‌وجوی IMEI"
+                }
+                value={q}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setPage(0);
+                  setIds([]);
+                }}
+              />
+            </div>
           </div>
         </div>
-        {(error || list.error || options.error) && (
+        {(error || list.error || options.error || overview.error) && (
           <p className="panel-pad" role="alert">
-            {error || list.error || options.error}
+            {error || list.error || options.error || overview.error}
           </p>
         )}
         {!eligible && (
@@ -223,36 +354,7 @@ export function ImeiPage({ profile }) {
           <table>
             <thead>
               <tr>
-                {(tab === "pool"
-                  ? [
-                      "IMEI1",
-                      "IMEI2",
-                      "مدل",
-                      "وضعیت",
-                      "گوشی",
-                      "آخرین ثبت",
-                      "تأیید همتا",
-                    ]
-                  : tab === "orders"
-                    ? [
-                        "دستور",
-                        "مدل",
-                        "رنگ",
-                        "خط",
-                        "تخصیص / برنامه",
-                        "نسخه BOM / مسیر",
-                      ]
-                    : [
-                        "انتخاب",
-                        "گوشی",
-                        "IMEI",
-                        "مدل",
-                        "خط",
-                        "وضعیت",
-                        "کد رهگیری",
-                        "عملیات",
-                      ]
-                ).map((label) => (
+                {imeiHeaders[tab].map((label) => (
                   <th key={label}>{label}</th>
                 ))}
               </tr>
@@ -278,15 +380,27 @@ export function ImeiPage({ profile }) {
                           />
                         )}
                       </td>
-                      <td dir="ltr">{row.code}</td>
-                      <td dir="ltr">{row.numbers.join(" / ")}</td>
-                      <td>{row.modelName}</td>
-                      <td>{row.lineName}</td>
                       <td>
-                        {row.hamtaStatus && hamtaLabels[row.hamtaStatus]}
+                        <bdi className="imei-mono">{row.numbers[0]}</bdi>
+                      </td>
+                      <td>
+                        <bdi className="imei-mono">{row.numbers[1] ?? "—"}</bdi>
+                      </td>
+                      <td>{row.modelName}</td>
+                      <td>{imeiDate(row.qcPassedAt)}</td>
+                      <td>
+                        {row.hamtaStatus && (
+                          <span className={"imei-badge " + row.hamtaStatus}>
+                            {hamtaLabels[row.hamtaStatus]}
+                          </span>
+                        )}
                         {row.hamtaReason && <div>{row.hamtaReason}</div>}
                       </td>
-                      <td dir="ltr">{row.trackingCode ?? "—"}</td>
+                      <td>
+                        <bdi className="imei-mono">
+                          {row.trackingCode ?? "—"}
+                        </bdi>
+                      </td>
                       <td>
                         {row.canApprove &&
                           (row.hamtaStatus === "activated" ? (
@@ -334,69 +448,10 @@ export function ImeiPage({ profile }) {
                       </td>
                     </tr>
                   );
-                if ("colorName" in row)
-                  return (
-                    <tr key={row.id}>
-                      <td>
-                        <Link dir="ltr" to={"/imei/orders/" + row.id}>
-                          {row.code}
-                        </Link>
-                      </td>
-                      <td>{row.modelName}</td>
-                      <td>{row.colorName}</td>
-                      <td>{row.lineName}</td>
-                      <td>
-                        {row.allocated.toLocaleString("fa")} /{" "}
-                        {row.count.toLocaleString("fa")}
-                      </td>
-                      <td>
-                        {row.bomRevision.toLocaleString("fa")} /{" "}
-                        {row.routingRevision.toLocaleString("fa")}
-                      </td>
-                    </tr>
-                  );
-                return (
-                  <tr key={row.id}>
-                    <td dir="ltr">{row.numbers[0]}</td>
-                    <td dir="ltr">{row.numbers[1] ?? "—"}</td>
-                    <td>{row.modelName}</td>
-                    <td>
-                      <span
-                        className={
-                          row.hamtaStatus === "activated"
-                            ? "badge active"
-                            : row.hasError || row.hamtaStatus === "error"
-                              ? "badge danger"
-                              : "badge"
-                        }
-                      >
-                        {
-                          pairLabels[
-                            row.status === "void"
-                              ? "void"
-                              : (row.hamtaStatus ??
-                                (row.hasError ? "error" : row.status))
-                          ]
-                        }
-                      </span>
-                    </td>
-                    <td>{row.unitCode ? <bdi>{row.unitCode}</bdi> : "—"}</td>
-                    <td>
-                      {row.latestMilestoneAt
-                        ? new Date(row.latestMilestoneAt).toLocaleString(
-                            "fa-IR",
-                            { timeZone: "Asia/Tehran" },
-                          )
-                        : "—"}
-                    </td>
-                    <td>
-                      {row.hamtaStatus === "activated" ? (
-                        <span className="badge active">تأیید شده</span>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                  </tr>
+                return "colorName" in row ? (
+                  <ImeiOrderRow key={row.id} order={row} />
+                ) : (
+                  <ImeiPairRow key={row.id} pair={row} canTrace={canTrace} />
                 );
               })}
             </tbody>
@@ -409,23 +464,44 @@ export function ImeiPage({ profile }) {
         ) : (
           !list.data.count && <p className="panel-pad">رکوردی پیدا نشد.</p>
         )}
-        <Pagination
-          page={page}
-          count={list.data.count}
-          onPage={(next) => {
-            setPage(next);
-            setIds([]);
-          }}
-        />
+        {list.data.count > 12 && (
+          <Pagination
+            page={page}
+            count={list.data.count}
+            onPage={(next) => {
+              setPage(next);
+              setIds([]);
+            }}
+          />
+        )}
       </section>
       {panel === "import" && (
-        <ImportEditor options={options.data} close={close} updated={refresh} />
+        <ImportEditor
+          options={options.data}
+          close={close}
+          updated={() => {
+            setParams({});
+            setQuery("");
+            setStatus("");
+            setVerification("");
+            setPage(0);
+            refresh();
+          }}
+        />
       )}
       {panel === "order" && (
         <OrderEditor
           options={options.data}
           close={close}
-          created={(id) => void navigate("/imei/orders/" + id)}
+          created={() => {
+            close();
+            setParams({ tab: "orders" });
+            setPage(0);
+            setQuery("");
+            setStatus("");
+            setVerification("");
+            refresh();
+          }}
         />
       )}
       {panel === "imports" && <ImportHistory close={close} />}
@@ -453,7 +529,121 @@ export function ImeiPage({ profile }) {
       {panel === "correction" && (
         <CorrectionEditor unit={editing[0]} close={close} />
       )}
-    </>
+    </div>
+  );
+}
+
+/** @param {{mode:"incoming-boards"|"mismatches"}} props */
+function BoardReconciliation({ mode }) {
+  const [params, setParams] = useSearchParams();
+  const [page, setPage] = useState(0);
+  const [q, setQuery] = useState("");
+  const [onlyMismatch, setOnlyMismatch] = useState(false);
+  const incoming = mode === "incoming-boards";
+  const options = new URLSearchParams({
+    q,
+    page: String(page),
+    status: onlyMismatch ? "mismatch" : "",
+  });
+  const report = useResource(
+    "/imei/" + mode + "?" + options,
+    /** @type {{data:{id?:string,imei:string,reason:string,cartonCode?:string,shipmentCode?:string,modelName?:string,lineName?:string,at:string}[],count:number}} */ ({
+      data: [],
+      count: 0,
+    }),
+    0,
+  );
+  return (
+    <div className="imei-screen">
+      <header className="page-header">
+        <h1>{incoming ? "IMEI بردهای ورودی" : "عدم تطابق IMEI سبد"}</h1>
+        <button
+          className="imei-button"
+          onClick={() => {
+            const next = new URLSearchParams(params);
+            next.delete("tab");
+            setParams(next);
+          }}
+        >
+          فهرست IMEI مجاز
+        </button>
+      </header>
+      <section className="panel">
+        <div className="toolbar panel-pad">
+          <label>
+            جست‌وجوی IMEI{" "}
+            <input
+              value={q}
+              dir="ltr"
+              maxLength={40}
+              onChange={(event) => {
+                setPage(0);
+                setQuery(event.target.value);
+              }}
+            />
+          </label>
+          {incoming && (
+            <label>
+              <input
+                type="checkbox"
+                checked={onlyMismatch}
+                onChange={(event) => {
+                  setPage(0);
+                  setOnlyMismatch(event.target.checked);
+                }}
+              />{" "}
+              فقط مغایرت‌ها
+            </label>
+          )}
+          <span>{report.data.count.toLocaleString("fa-IR")} رکورد</span>
+        </div>
+        {report.error && (
+          <p role="alert" className="panel-pad">
+            {report.error}
+          </p>
+        )}
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>IMEI</th>
+                <th>{incoming ? "محموله" : "مدل"}</th>
+                <th>{incoming ? "کارتن" : "خط تولید"}</th>
+                <th>وضعیت تطبیق</th>
+                <th>زمان ثبت</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.data.data.map((row) => (
+                <tr
+                  key={row.id ?? row.imei}
+                  className={row.reason === "MATCHED" ? "" : "qc-result-fail"}
+                >
+                  <td>
+                    <bdi>{row.imei || "—"}</bdi>
+                  </td>
+                  <td>{row.shipmentCode ?? row.modelName ?? "—"}</td>
+                  <td>{row.cartonCode ?? row.lineName ?? "—"}</td>
+                  <td>{mismatchLabels[row.reason] ?? row.reason}</td>
+                  <td>{imeiDate(row.at, true)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!report.loading && !report.error && report.data.count === 0 && (
+          <p className="panel-pad">موردی یافت نشد.</p>
+        )}
+        {report.data.count > 12 && (
+          <Pagination
+            reference
+            page={page}
+            count={report.data.count}
+            onPage={setPage}
+          />
+        )}
+      </section>
+    </div>
   );
 }
 

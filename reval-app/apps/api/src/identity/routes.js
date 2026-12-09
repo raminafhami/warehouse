@@ -4,6 +4,7 @@ import { catalogStore } from "../catalog/store.js";
 import { shipmentsRouter } from "../shipments/routes.js";
 import { inventoryRouter } from "../inventory/routes.js";
 import { insightsRouter } from "../insights/routes.js";
+import { dayWindow } from "../insights/calendar.js";
 import { finishedRouter, qualityRouter } from "../finished/routes.js";
 import { distributionRouter } from "../finished/distribution-routes.js";
 import { defectsRouter } from "../defects/routes.js";
@@ -282,10 +283,17 @@ export function identityRouter(
   router.get("/users/line-filters", async (request, response) => {
     const actor = await authenticate(request, response);
     requirePermission(actor.grant, "users:view");
+    const withNames = request.query.names === "true";
     const [catalog, [counts]] = await Promise.all([
       catalogStore(store.database)
         .records.find(
-          { kind: { $in: ["lines", "branches"] } },
+          {
+            kind: {
+              $in: withNames
+                ? ["lines", "branches", "warehouses", "stations"]
+                : ["lines", "branches"],
+            },
+          },
           { projection: { kind: 1, name: 1, code: 1, parentId: 1 } },
         )
         .sort({ code: 1, _id: 1 })
@@ -327,6 +335,20 @@ export function identityRouter(
     reply(response, {
       all: counts.all[0]?.count ?? 0,
       shared: byLine.get(null) ?? 0,
+      ...(withNames
+        ? {
+            scopeLabels: Object.fromEntries(
+              catalog.map((entry) => [
+                String(entry._id),
+                {
+                  name: entry.name,
+                  code: entry.code,
+                  kind: entry.kind,
+                },
+              ]),
+            ),
+          }
+        : {}),
       lines: catalog
         .filter((entry) => entry.kind === "lines")
         .map((line) => ({
@@ -347,6 +369,7 @@ export function identityRouter(
     requirePermission(actor.grant, "users:view");
     if (exporting) requirePermission(actor.grant, "users:pdf");
     const { skip, size } = pageInput(request.query);
+    const full = exporting && request.query.all === "true";
     const query = searchInput(request.query.q);
     const filter = query ? { $or: [{ username: query }, { name: query }] } : {};
     const line = request.query.line;
@@ -356,15 +379,23 @@ export function identityRouter(
           line === "shared" ? { $exists: false } : objectId(line).toHexString(),
       });
     }
+    if (request.query.roleId !== undefined)
+      Object.assign(filter, { roleId: text(request.query.roleId, 100) });
     const [users, count] = await Promise.all([
       store.users
         .find(filter)
         .sort({ _id: 1 })
-        .skip(skip)
-        .limit(size)
+        .skip(full ? 0 : skip)
+        .limit(full ? 5000 : size)
         .toArray(),
       store.users.countDocuments(filter),
     ]);
+    if (full && count > 5000)
+      throw new ApiError(
+        422,
+        "REPORT_TOO_LARGE",
+        "برای گزارش PDF، فهرست را به حداکثر ۵۰۰۰ کاربر محدود کنید.",
+      );
     if (exporting) {
       await appendAudit(store, event(response, "users", "users.export"), {
         result: "success",
@@ -440,8 +471,15 @@ export function identityRouter(
   router.get("/roles", async (request, response) => {
     const actor = await authenticate(request, response);
     requirePermission(actor.grant, "users:view");
+    const [roles, counts] = await Promise.all([
+      store.roles.find().sort({ _id: 1 }).toArray(),
+      store.users
+        .aggregate([{ $group: { _id: "$roleId", count: { $sum: 1 } } }])
+        .toArray(),
+    ]);
     reply(response, {
-      roles: await store.roles.find().sort({ _id: 1 }).toArray(),
+      roles,
+      userCounts: Object.fromEntries(counts.map((row) => [row._id, row.count])),
       modules,
       actions,
     });
@@ -466,6 +504,9 @@ export function identityRouter(
     const role = {
       _id: randomUUID(),
       name: text(body.name),
+      ...(body.description === undefined
+        ? {}
+        : { description: text(body.description, 300, true) }),
       permissions: permissionInput(body.permissions),
       builtIn: false,
     };
@@ -531,7 +572,9 @@ export function identityRouter(
     const actor = await authenticate(request, response);
     requirePermission(actor.grant, "audit:view");
     if (exporting) requirePermission(actor.grant, "audit:pdf");
-    const { skip, size } = pageInput(request.query);
+    const { skip, size } = exporting
+      ? { skip: 0, size: 500 }
+      : pageInput(request.query);
     /** @type {import("mongodb").Filter<Audit>} */
     const filter = {};
     if (request.query.result !== undefined && request.query.result !== "") {
@@ -572,9 +615,38 @@ export function identityRouter(
         { ...context, actor: actor.user },
         { result: "success" },
       );
-    reply(response, { data, count });
+    const roleIds = [
+      ...new Set(
+        data.flatMap((row) => (row.actorRoleId ? [row.actorRoleId] : [])),
+      ),
+    ];
+    const roles = await store.roles
+      .find({ _id: { $in: roleIds } }, { projection: { name: 1 } })
+      .toArray();
+    const roleNames = new Map(roles.map((role) => [role._id, role.name]));
+    reply(response, {
+      data: data.map((row) => ({
+        ...row,
+        roleName: row.actorRoleId
+          ? (roleNames.get(row.actorRoleId) ?? row.actorRoleId)
+          : undefined,
+      })),
+      count,
+    });
   }
   router.get(["/audit", "/audit/export"], listAudit);
+  router.get("/audit/summary", async (request, response) => {
+    const actor = await authenticate(request, response);
+    requirePermission(actor.grant, "audit:view");
+    const window = dayWindow(1);
+    const [total, today, rejected, active] = await Promise.all([
+      store.audit.countDocuments({}),
+      store.audit.countDocuments({ at: window }),
+      store.audit.countDocuments({ at: window, result: "rejected" }),
+      store.audit.distinct("actorId", { at: window, actorId: { $ne: null } }),
+    ]);
+    reply(response, { total, today, rejected, active: active.length });
+  });
   router.get("/audit/actors", async (request, response) => {
     const actor = await authenticate(request, response);
     requirePermission(actor.grant, "audit:view");
@@ -598,7 +670,7 @@ export function identityRouter(
   router.use("/final-qc", qualityRouter(store, authenticate, event));
   router.use("/finished", finishedRouter(store, authenticate, event));
   router.use("/distribution", distributionRouter(store, authenticate, event));
-  router.use("/", insightsRouter(store, authenticate));
+  router.use("/", insightsRouter(store, authenticate, event));
 
   /** @type {import("express").ErrorRequestHandler} */
   const reject = async (error, _request, response, next) => {
@@ -616,7 +688,13 @@ export function identityRouter(
             actor: response.locals.actor?.user ?? null,
             correlationId: String(response.locals.correlationId),
           },
-          { result: "rejected", reason: failure.code },
+          {
+            result: "rejected",
+            reason: failure.code,
+            ...(response.locals.auditScope
+              ? { scope: response.locals.auditScope }
+              : {}),
+          },
         );
       } catch (auditFailure) {
         next(auditFailure);

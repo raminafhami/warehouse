@@ -1,3 +1,4 @@
+import "../shipments/receiving.css";
 import { openReportPrintPreview } from "../components/PrintPreview.jsx";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -22,16 +23,15 @@ export function ShipmentsPage({ profile }) {
     selectedStatus && Object.hasOwn(statusLabels, selectedStatus)
       ? selectedStatus
       : "";
-  const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [editor, setEditor] = useState(false);
   const [error, setError] = useState("");
-  const query = new URLSearchParams({ status, q: search, page: String(page) });
+  const query = new URLSearchParams({ status, page: String(page) });
   const shipments = useResource("/shipments?" + query, empty, 0);
 
   async function print() {
     try {
-      const filters = new URLSearchParams({ status, q: search, all: "true" });
+      const filters = new URLSearchParams({ status, all: "true" });
       /** @type {typeof empty} */
       const report = await request("/shipments/export?" + filters);
       openReportPrintPreview({
@@ -40,7 +40,6 @@ export function ShipmentsPage({ profile }) {
           "وضعیت: " +
             (statusLabels[/** @type {keyof typeof statusLabels} */ (status)] ??
               "همه"),
-          ...(search ? ["جست‌وجو: " + search] : []),
         ],
         headers: [
           "شماره",
@@ -50,7 +49,6 @@ export function ShipmentsPage({ profile }) {
           "پالت",
           "کارتن",
           "قطعات",
-          "دریافت‌کننده",
           "وضعیت",
         ],
         rows: report.data.map((item) => [
@@ -70,7 +68,7 @@ export function ShipmentsPage({ profile }) {
     }
   }
   return (
-    <>
+    <div className="receiving-screen">
       <header className="page-header">
         <h1>تأمین‌کنندگان و محموله‌ها</h1>
         <div className="toolbar">
@@ -79,17 +77,17 @@ export function ShipmentsPage({ profile }) {
               disabled={shipments.loading || Boolean(shipments.error)}
               onClick={() => void print()}
             >
-              PDF
+              <span aria-hidden="true">▤</span> PDF
             </button>
           )}
           {profile.permissions.includes("shipments:create") && (
             <button className="primary" onClick={() => setEditor(true)}>
-              ثبت محموله جدید
+              <span aria-hidden="true">＋</span> ثبت محموله جدید
             </button>
           )}
         </div>
       </header>
-      <section className="panel">
+      <section className="panel receiving-list-panel">
         <div className="panel-heading">
           <h2>محموله‌ها</h2>
           <div className="chips" aria-label="وضعیت محموله">
@@ -109,17 +107,6 @@ export function ShipmentsPage({ profile }) {
             )}
           </div>
         </div>
-        <div className="shipment-search">
-          <input
-            aria-label="جست‌وجوی محموله"
-            placeholder="جست‌وجوی محموله…"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(0);
-            }}
-          />
-        </div>
         {(error || shipments.error) && (
           <p role="alert" className="panel-pad">
             {error || shipments.error}
@@ -129,7 +116,7 @@ export function ShipmentsPage({ profile }) {
           <table>
             <thead>
               <tr>
-                <th>شمارهٔ محموله</th>
+                <th>شماره محموله</th>
                 <th>تأمین‌کننده</th>
                 <th>تاریخ ورود</th>
                 <th>بارنامه / سفارش خرید</th>
@@ -142,7 +129,20 @@ export function ShipmentsPage({ profile }) {
             </thead>
             <tbody>
               {shipments.data.data.map((item) => (
-                <tr key={item.id}>
+                <tr
+                  className="receiving-row"
+                  key={item.id}
+                  onClick={(event) => {
+                    if (
+                      !event.defaultPrevented &&
+                      !(
+                        event.target instanceof globalThis.Element &&
+                        event.target.closest("a")
+                      )
+                    )
+                      void navigate("/shipments/" + item.id);
+                  }}
+                >
                   <td>
                     <Link to={"/shipments/" + item.id} dir="ltr">
                       {item.code}
@@ -151,8 +151,19 @@ export function ShipmentsPage({ profile }) {
                   <td title={item.warehouseName}>{item.supplierName}</td>
                   <td>{dateLabel.format(new Date(item.createdAt))}</td>
                   <td>
-                    {item.waybillNumber}
-                    {item.purchaseOrder && " · " + item.purchaseOrder}
+                    <span className="receiving-cell">
+                      <bdi>
+                        {item.waybillNumber} · {item.purchaseOrder || "—"}
+                      </bdi>
+                      {item.waybill && (
+                        <span
+                          className="receiving-badge approved"
+                          title={item.waybill.name}
+                        >
+                          ▤ پیوست
+                        </span>
+                      )}
+                    </span>
                   </td>
                   <td>{item.palletCount.toLocaleString("fa")}</td>
                   <td>
@@ -162,13 +173,9 @@ export function ShipmentsPage({ profile }) {
                   <td>
                     <bdi>{item.totalPieces ?? "0"}</bdi>
                   </td>
-                  <td>{item.receiverName ?? "—"}</td>
+                  <td>{item.receiverName ?? item.createdByName ?? "—"}</td>
                   <td>
-                    <span
-                      className={
-                        item.status === "approved" ? "badge active" : "badge"
-                      }
-                    >
+                    <span className={"receiving-badge " + item.status}>
                       {statusLabels[item.status]}
                     </span>
                   </td>
@@ -183,9 +190,18 @@ export function ShipmentsPage({ profile }) {
           </p>
         ) : (
           !shipments.data.count &&
-          !shipments.error && <p className="panel-pad">محموله‌ای پیدا نشد.</p>
+          !shipments.error && (
+            <p className="receiving-table-empty">موردی یافت نشد.</p>
+          )
         )}
-        <Pagination page={page} count={shipments.data.count} onPage={setPage} />
+        {shipments.data.count > 12 && (
+          <Pagination
+            reference
+            page={page}
+            count={shipments.data.count}
+            onPage={setPage}
+          />
+        )}
       </section>
       {editor && (
         <ShipmentEditor
@@ -196,6 +212,6 @@ export function ShipmentsPage({ profile }) {
           }
         />
       )}
-    </>
+    </div>
   );
 }

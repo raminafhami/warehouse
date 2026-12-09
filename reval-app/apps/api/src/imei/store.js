@@ -1,7 +1,8 @@
 /** @typedef {import("mongodb").ObjectId} Id */
 /** @typedef {import("../identity/permissions.js").Scope} Scope */
-/** @typedef {{_id:Id,modelId:string,modelName:string,numbers:string[],importId:string,row:number,status:"free"|"allocated"|"void",unitId?:string,scope?:Scope,hamtaStatus?:HamtaStatus,hasError?:boolean,at:Date}} Pair */
-/** @typedef {{_id:Id,source:string,modelId:string,modelName:string,accepted:number,errors:{row:number,code:string}[],actorId:string,at:Date}} Import */
+/** @typedef {{_id:Id,modelId:string,modelName:string,numbers:string[],hamtaCodes?:Record<string,string>,importId:string,row:number,status:"free"|"allocated"|"void",unitId?:string,scope?:Scope,hamtaStatus?:HamtaStatus,hasError?:boolean,at:Date}} Pair */
+/** @typedef {{_id:Id,source:string,modelId:string,modelName:string,accepted:number,updated?:number,existing?:number,reconciliation?:{row:number,imei:string,status:string}[],errors:{row:number,code:string}[],actorId:string,at:Date}} Import */
+/** @typedef {{_id:Id,imei:string,reason:string,modelName:string,lineName:string,scope:Scope,actorId:string,at:Date}} Mismatch */
 /** @typedef {{_id:Id,code:string,modelId:string,modelName:string,colorId:string,colorName:string,lineId:string,lineName:string,scope:Scope,imeiSlots:number,bomVersionId:string,bomRevision:number,routingVersionId:string,routingRevision:number,count:number,allocated:number,replacementDue:number,version:number,at:Date}} Order */
 /** @typedef {"pending"|"submitted"|"error"|"activated"} HamtaStatus */
 /** @typedef {{_id:Id,code:string,orderId:string,orderCode:string,basketId?:string,modelId:string,modelName:string,scope:Scope,lineName:string,pairId:string,numbers:string[],state:"allocated"|"released"|"void",printedAt?:Date,qcPassedAt?:Date,hamtaStatus?:HamtaStatus,imeiError?:string,trackingCode?:string,hamtaEvidence?:string,evidenceFile?:EvidenceInfo,hamtaReason?:string,hamtaActorId?:string,hamtaAt?:Date,version:number,at:Date}} Unit */
@@ -21,6 +22,9 @@ export function imeiStore(database) {
     ),
     imports: /** @type {import("mongodb").Collection<Import>} */ (
       db.collection("reval_imei_imports")
+    ),
+    mismatches: /** @type {import("mongodb").Collection<Mismatch>} */ (
+      db.collection("reval_imei_mismatches")
     ),
     orders: /** @type {import("mongodb").Collection<Order>} */ (
       db.collection("reval_production_orders")
@@ -55,6 +59,7 @@ export async function initializeImei(store) {
   await store.units.createIndex({ code: 1 }, { unique: true });
   await store.units.createIndex({ orderId: 1, at: -1 });
   await store.history.createIndex({ entityId: 1, _id: -1 });
+  await store.mismatches.createIndex({ "scope.lineId": 1, _id: -1 });
   for (const name of ["imei-import", "production-order", "phone-unit"])
     await store.counters.updateOne(
       { _id: name },

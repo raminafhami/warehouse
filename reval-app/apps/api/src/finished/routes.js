@@ -3,6 +3,8 @@ import bwip from "@bwip-js/node";
 import { assemblyStore } from "../assembly/store.js";
 import { conflict, missing } from "../assembly/workflow.js";
 import { ApiError } from "../http-error.js";
+import { appendAudit } from "../identity/audit.js";
+import { dayWindow } from "../insights/calendar.js";
 import { transactionCommands } from "../identity/commands.js";
 import { hasPermission, requirePermission } from "../identity/permissions.js";
 import { fields, objectId, pageInput } from "../identity/validation.js";
@@ -159,6 +161,10 @@ export function qualityRouter(identity, authenticate, audit) {
               { $match: filtered },
               { $group: { _id: "$qualityStatus", count: { $sum: 1 } } },
             ],
+            packedToday: [
+              { $match: { "final.packedAt": dayWindow(1) } },
+              { $count: "value" },
+            ],
             count: [{ $match: { ...filtered, ...view } }, { $count: "value" }],
             items: [
               { $match: { ...filtered, ...view } },
@@ -174,6 +180,7 @@ export function qualityRouter(identity, authenticate, audit) {
                   colorName: 1,
                   lineName: 1,
                   status: "$qualityStatus",
+                  imei: { $first: "$unit.numbers" },
                 },
               },
             ],
@@ -185,6 +192,7 @@ export function qualityRouter(identity, authenticate, audit) {
       items: data?.items ?? [],
       models: data?.models ?? [],
       count: data?.count[0]?.value ?? 0,
+      packedToday: data?.packedToday[0]?.value ?? 0,
       statuses: Object.fromEntries(
         (data?.statuses ?? []).map(
           (/** @type {{_id:string,count:number}} */ row) => [
@@ -193,6 +201,75 @@ export function qualityRouter(identity, authenticate, audit) {
           ],
         ),
       ),
+    });
+  });
+  router.get("/recent", async (req, res) => {
+    const actor = await authenticate(req, res);
+    gate(actor, "finalQc:view");
+    const print = req.query.print === "true";
+    if (print) gate(actor, "finalQc:pdf");
+    const { skip, size } = print
+      ? { skip: 0, size: 500 }
+      : pageInput(req.query);
+    const filter = {
+      ...scopeQuery(actor.grant),
+      qcPassedAt: { $type: /** @type {const} */ ("date") },
+    };
+    const [units, count] = await Promise.all([
+      store.imei.units
+        .find(filter)
+        .sort({ qcPassedAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(size)
+        .toArray(),
+      store.imei.units.countDocuments(filter),
+    ]);
+    const ids = units.map((row) => row._id);
+    const [records, approvals] = await Promise.all([
+      store.final.find({ _id: { $in: ids } }).toArray(),
+      store.imei.history
+        .find({ entityId: { $in: ids.map(String) }, action: "unit.final-qc" })
+        .sort({ at: -1 })
+        .toArray(),
+    ]);
+    const actors = await identity.users
+      .find(
+        {
+          _id: {
+            $in: [...new Set(approvals.map((row) => row.actorId))].map(
+              objectId,
+            ),
+          },
+        },
+        { projection: { name: 1 } },
+      )
+      .toArray();
+    const names = new Map(actors.map((row) => [String(row._id), row.name]));
+    const finalById = new Map(records.map((row) => [String(row._id), row]));
+    if (print)
+      await appendAudit(identity, audit(res, "finalQc", "finalQc.pdf"), {
+        result: "success",
+        after: { count: units.length },
+      });
+    reply(res, {
+      count,
+      items: units.map((row) => {
+        const id = String(row._id);
+        const final = finalById.get(id);
+        const actorId = approvals.find(
+          (entry) => entry.entityId === id,
+        )?.actorId;
+        return {
+          id,
+          numbers: row.numbers,
+          modelName: row.modelName,
+          qcPassedAt: row.qcPassedAt,
+          packedAt: final?.packedAt,
+          approver: actorId ? names.get(actorId) : undefined,
+          hamtaStatus: row.hamtaStatus,
+          status: final?.status ?? "passed",
+        };
+      }),
     });
   });
   router.get("/:id", async (req, res) => {
@@ -302,14 +379,20 @@ export function finishedRouter(identity, authenticate, audit) {
   router.get("/cartons", async (req, res) => {
     const actor = await authenticate(req, res);
     gate(actor, "finished:view");
-    const { skip, size } = pageInput(req.query);
+    const print = req.query.print === "true";
+    if (print) gate(actor, "finished:pdf");
+    const { skip, size } = print
+      ? { skip: 0, size: 500 }
+      : pageInput(req.query);
     const q = req.query.q ? filterSearch(req.query.q) : null;
     const states =
       req.query.tab === "stock"
         ? ["placed"]
         : req.query.tab === "placement"
           ? ["closed", "placed"]
-          : ["open"];
+          : req.query.tab === "packing"
+            ? ["open", "closed"]
+            : ["open"];
     const filter = {
       $and: [
         scopeQuery(actor.grant),
@@ -331,7 +414,12 @@ export function finishedRouter(identity, authenticate, audit) {
       const [stock] = await store.finishedCartons
         .aggregate([
           { $match: { status: "placed", ...scopeQuery(actor.grant) } },
-          { $set: { members: stockMembers } },
+          {
+            $set: {
+              originalCount: { $size: "$members" },
+              members: stockMembers,
+            },
+          },
           { $match: { ...filter, "members.0": { $exists: true } } },
           {
             $facet: {
@@ -376,12 +464,18 @@ export function finishedRouter(identity, authenticate, audit) {
           },
         ])
         .toArray();
+      if (print)
+        await appendAudit(
+          identity,
+          audit(res, "finished", "finished.stock.pdf"),
+          { result: "success", after: { count: stock?.rows.length ?? 0 } },
+        );
       reply(res, {
-        items: stock.rows.map(publicRow),
-        count: stock.count[0]?.value ?? 0,
+        items: (stock?.rows ?? []).map(publicRow),
+        count: stock?.count[0]?.value ?? 0,
         canPrint:
-          stock.rows.length > 0 &&
-          stock.rows.every((/** @type {import("./store.js").Carton} */ row) =>
+          (stock?.rows ?? []).length > 0 &&
+          stock?.rows.every((/** @type {import("./store.js").Carton} */ row) =>
             hasPermission(actor.grant, "finished:pdf", row.scope),
           ),
       });
@@ -404,6 +498,103 @@ export function finishedRouter(identity, authenticate, audit) {
         rows.every((row) =>
           hasPermission(actor.grant, "finished:pdf", row.scope),
         ),
+    });
+  });
+  router.get("/stock-summary", async (req, res) => {
+    const actor = await authenticate(req, res);
+    gate(actor, "finished:view");
+    const [stats] = await store.finishedCartons
+      .aggregate([
+        { $match: scopeQuery(actor.grant) },
+        {
+          $facet: {
+            stock: [
+              { $match: { status: "placed" } },
+              { $set: { remaining: { $size: stockMembers } } },
+              { $match: { remaining: { $gt: 0 } } },
+              {
+                $group: {
+                  _id: "$modelId",
+                  name: { $first: "$modelName" },
+                  count: { $sum: "$remaining" },
+                  cartons: { $sum: 1 },
+                },
+              },
+              { $sort: { name: 1 } },
+            ],
+            pending: [
+              { $match: { status: { $in: ["open", "closed"] } } },
+              { $count: "count" },
+            ],
+          },
+        },
+      ])
+      .toArray();
+    reply(res, {
+      models: stats?.stock ?? [],
+      pending: stats?.pending[0]?.count ?? 0,
+    });
+  });
+  router.get("/warehouse-map", async (req, res) => {
+    const actor = await authenticate(req, res);
+    gate(actor, "finished:view");
+    const scope = scopeQuery(actor.grant);
+    const warehouses = await store.catalog.records
+      .find(
+        {
+          kind: "warehouses",
+          active: true,
+          "data.purpose": "finished",
+          ...scope,
+        },
+        { projection: { name: 1 } },
+      )
+      .sort({ name: 1 })
+      .toArray();
+    const warehouseIds = warehouses.map((row) => String(row._id));
+    const [locations, cartons] = await Promise.all([
+      store.catalog.records
+        .find(
+          { kind: "locations", active: true, parentId: { $in: warehouseIds } },
+          { projection: { code: 1, parentId: 1 } },
+        )
+        .sort({ code: 1 })
+        .toArray(),
+      store.finishedCartons
+        .aggregate([
+          {
+            $match: {
+              ...scope,
+              status: "placed",
+              "scope.warehouseId": { $in: warehouseIds },
+            },
+          },
+          {
+            $project: {
+              code: 1,
+              modelName: 1,
+              colorName: 1,
+              locationId: 1,
+              count: { $size: stockMembers },
+            },
+          },
+          { $match: { count: { $gt: 0 } } },
+        ])
+        .toArray(),
+    ]);
+    reply(res, {
+      warehouses: warehouses.map(publicRow),
+      locations: locations.map(publicRow),
+      cartons: cartons.map(
+        ({ _id, code, locationId, count, modelName, colorName }) => ({
+          id: String(_id),
+          code,
+          locationId,
+          count,
+          modelName,
+          colorName,
+        }),
+      ),
     });
   });
   router.get("/packing-queue", async (req, res) => {

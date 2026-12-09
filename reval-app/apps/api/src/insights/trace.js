@@ -1,4 +1,4 @@
-import { objectId } from "../identity/validation.js";
+import { objectId, text } from "../identity/validation.js";
 import { hasPermission } from "../identity/permissions.js";
 import { scopeQuery } from "../inventory/queries.js";
 import { publicRow } from "../imei/store.js";
@@ -298,8 +298,9 @@ export async function searchTrace(
 
 /** @param {Store} store @param {Grant} grant @param {string} kind @param {unknown} value */
 export async function traceDetail(store, grant, kind, value) {
-  const id = objectId(value),
-    key = String(id);
+  const lot = kind === "lots" ? text(value, 100) : "";
+  const id = lot ? undefined : objectId(value),
+    key = id ? String(id) : "";
   const scope = scopeQuery(grant);
   const allow = (/** @type {Scope} */ resource) =>
     hasPermission(grant, "trace:view", resource);
@@ -366,18 +367,46 @@ export async function traceDetail(store, grant, kind, value) {
   if (kind === "suppliers" && !selectedShipments.length) throw missing();
   const originCartons = material
     ? [material]
-    : kind === "pallets"
-      ? await store.cartons.find({ palletId: key }).limit(limit).toArray()
-      : selectedShipments.length
-        ? await store.cartons
-            .find({
-              shipmentId: {
-                $in: selectedShipments.map((row) => String(row._id)),
+    : lot
+      ? await store.cartons
+          .aggregate([
+            {
+              $match: {
+                lot: {
+                  $regex:
+                    "^" + lot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$",
+                  $options: "i",
+                },
               },
-            })
-            .limit(limit)
-            .toArray()
-        : [];
+            },
+            { $set: { shipmentKey: { $toObjectId: "$shipmentId" } } },
+            {
+              $lookup: {
+                from: store.shipments.collectionName,
+                localField: "shipmentKey",
+                foreignField: "_id",
+                as: "origin",
+              },
+            },
+            { $unwind: "$origin" },
+            { $match: scopeQuery(grant, ["origin.scope"]) },
+            { $project: { origin: 0, shipmentKey: 0 } },
+            { $limit: limit },
+          ])
+          .toArray()
+      : kind === "pallets"
+        ? await store.cartons.find({ palletId: key }).limit(limit).toArray()
+        : selectedShipments.length
+          ? await store.cartons
+              .find({
+                shipmentId: {
+                  $in: selectedShipments.map((row) => String(row._id)),
+                },
+              })
+              .limit(limit)
+              .toArray()
+          : [];
+  if (lot && !originCartons.length) throw missing();
   const finished =
     kind === "finished"
       ? await store.finishedCartons.findOne({ _id: id, ...scope })
@@ -584,7 +613,7 @@ export async function traceDetail(store, grant, kind, value) {
     })
     .limit(limit)
     .toArray();
-  const [history, finalRejections] = await Promise.all([
+  const [history, finalRejections, finalStates] = await Promise.all([
     store.imei.history
       .find({ entityId: { $in: unitIds }, ...scope })
       .sort({ at: 1 })
@@ -595,7 +624,9 @@ export async function traceDetail(store, grant, kind, value) {
       .sort({ at: 1 })
       .limit(limit)
       .toArray(),
+    store.final.find({ _id: { $in: units.map((row) => row._id) } }).toArray(),
   ]);
+  const finalByUnit = new Map(finalStates.map((row) => [String(row._id), row]));
   const actorIds = [
     ...new Set(
       [
@@ -610,6 +641,7 @@ export async function traceDetail(store, grant, kind, value) {
         ]),
         ...deliveries.flatMap((row) => [row.issuerId, row.receiverId]),
         ...defects.map((row) => row.actorId),
+        ...baskets.map((row) => row.operatorId),
         ...returns.flatMap((row) => row.events.map((event) => event.actorId)),
       ]
         .filter((id) => id && /^[a-f0-9]{24}$/i.test(id))
@@ -624,20 +656,30 @@ export async function traceDetail(store, grant, kind, value) {
       ...scope,
       $and: [{ "members.unitId": { $in: unitIds } }],
     })
-    .project({
-      code: 1,
-      status: 1,
-      dealerName: 1,
-      exitCode: 1,
-      shippedAt: 1,
-      "delivery.receiver": 1,
-      "delivery.at": 1,
-      at: 1,
-    })
+    .project(
+      /** @type {import("mongodb").Document} */ ({
+        code: 1,
+        status: 1,
+        dealerName: 1,
+        exitCode: 1,
+        shippedAt: 1,
+        "delivery.receiver": 1,
+        "delivery.at": 1,
+        "members.unitId": 1,
+        at: 1,
+      }),
+    )
     .sort({ at: 1 })
     .limit(limit)
     .toArray();
   return {
+    originCartonIds: originCartons.map((row) => String(row._id)),
+    relatedPartIds: (part ? [part, ...relatedParts] : relatedParts)
+      .filter((row) => allow({ ...row.scope, warehouseId: row.warehouseId }))
+      .map((row) => String(row._id)),
+    limited: [originCartons, relatedParts, units, parts, master].some(
+      (rows) => rows.length >= limit,
+    ),
     actors: Object.fromEntries(users.map((row) => [String(row._id), row.name])),
     history: history.map(publicRow),
     finalRejections: finalRejections.map(publicRow),
@@ -649,6 +691,20 @@ export async function traceDetail(store, grant, kind, value) {
       lineName: row.lineName,
       orderCode: row.orderCode,
       at: row.at,
+      packedAt: finalByUnit.get(String(row._id))?.packedAt,
+      unitStatus: finalByUnit.get(String(row._id))?.status ?? row.state,
+      dealerName: distribution.findLast((order) =>
+        order.members?.some(
+          (/** @type {{unitId:string}} */ member) =>
+            member.unitId === String(row._id),
+        ),
+      )?.dealerName,
+      distributionStatus: distribution.findLast((order) =>
+        order.members?.some(
+          (/** @type {{unitId:string}} */ member) =>
+            member.unitId === String(row._id),
+        ),
+      )?.status,
       qcPassedAt: row.qcPassedAt,
       hamtaStatus: row.hamtaStatus,
     })),
@@ -658,12 +714,14 @@ export async function traceDetail(store, grant, kind, value) {
     results: results.map(publicRow),
     finalChecks: finalChecks.map(publicRow),
     finished: master.map(publicRow),
-    distribution: distribution.map(({ _id, delivery, ...row }) => ({
-      ...row,
-      id: String(_id),
-      receiver: delivery?.receiver,
-      deliveredAt: delivery?.at,
-    })),
+    distribution: distribution.map(
+      ({ _id, delivery, members: _members, ...row }) => ({
+        ...row,
+        id: String(_id),
+        receiver: delivery?.receiver,
+        deliveredAt: delivery?.at,
+      }),
+    ),
     material: visibleCartons.map((row) => ({
       ...publicRow(row),
       quantity: row.quantity.toString(),

@@ -75,13 +75,17 @@ export function InventoryAction({ action, locations, onClose, onSaved }) {
   return (
     <dialog
       ref={dialog}
-      className="panel editor"
+      className="panel editor inventory-action"
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onClose();
       }}
     >
-      <h2>{title[action.kind]}</h2>
+      <h2>
+        {action.kind === "adjust"
+          ? "اصلاح موجودی کارتن " + carton?.cartonCode
+          : title[action.kind]}
+      </h2>
       <p dir="ltr">
         {carton?.cartonCode ??
           (action.kind === "pallet" ? action.pallet.code : "")}
@@ -114,7 +118,7 @@ export function InventoryAction({ action, locations, onClose, onSaved }) {
               {action.kind !== "reverse" && (
                 <label>
                   {action.kind === "adjust"
-                    ? "مقدار اصلاح با علامت مثبت یا منفی"
+                    ? "مقدار اصلاح (+/−)"
                     : "مقدار رزرو"}
                   <input
                     name="quantity"
@@ -141,7 +145,7 @@ export function InventoryAction({ action, locations, onClose, onSaved }) {
               disabled={busy || (isMove && !locations.length)}
             >
               {action.kind === "adjust" || action.kind === "reverse"
-                ? "تأیید و ثبت سند"
+                ? "ثبت اصلاح"
                 : "ثبت"}
             </button>
           </div>

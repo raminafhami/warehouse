@@ -5,10 +5,10 @@ import { errorMessage, request } from "../request/identity.js";
 /** @typedef {import("../request/identity.js").User} User */
 /** @typedef {import("../request/identity.js").Role} Role */
 const labels = {
-  branchId: "شناسهٔ شعبه",
-  warehouseId: "شناسهٔ انبار",
-  lineId: "شناسهٔ خط",
-  stationId: "شناسهٔ ایستگاه",
+  branchId: "شعبه",
+  warehouseId: "محدودیت انبار",
+  lineId: "خط تولید",
+  stationId: "محدودیت ایستگاه",
 };
 /** @type {Record<string, string>} */
 const scopeKinds = {
@@ -78,7 +78,7 @@ export function UserEditor({ user, roles, onDone, onClose }) {
   return (
     <dialog
       ref={dialogRef}
-      className="panel editor"
+      className="panel editor users-dialog"
       aria-labelledby="user-editor-title"
       onCancel={(event) => {
         event.preventDefault();
@@ -87,48 +87,50 @@ export function UserEditor({ user, roles, onDone, onClose }) {
     >
       <h2 id="user-editor-title">{user ? "ویرایش کاربر" : "ایجاد کاربر"}</h2>
       <form onSubmit={submit}>
-        <label>
-          نام و نام خانوادگی
-          <input name="name" defaultValue={user?.name} required />
-        </label>
-        {!user && (
-          <>
-            <label>
-              نام کاربری
-              <input
-                name="username"
-                dir="ltr"
-                pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,63}"
-                required
-              />
-            </label>
-            <label>
-              رمز اولیه
-              <input
-                name="password"
-                type="password"
-                autoComplete="new-password"
-                minLength={12}
-                required
-              />
-            </label>
-          </>
-        )}
-        <label>
-          نقش
-          <select name="roleId" defaultValue={user?.roleId} required>
-            <option value="">انتخاب نقش</option>
-            {roles.map((role) => (
-              <option key={role._id} value={role._id}>
-                {role.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          واحد
-          <input name="unit" defaultValue={user?.unit} />
-        </label>
+        <div className="users-form-grid">
+          <label>
+            نام و نام خانوادگی
+            <input name="name" defaultValue={user?.name} required />
+          </label>
+          {!user && (
+            <>
+              <label>
+                نام کاربری
+                <input
+                  name="username"
+                  dir="ltr"
+                  pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,63}"
+                  required
+                />
+              </label>
+              <label>
+                رمز عبور موقت
+                <input
+                  name="password"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={12}
+                  required
+                />
+              </label>
+            </>
+          )}
+          <label>
+            نقش
+            <select name="roleId" defaultValue={user?.roleId} required>
+              <option value="">انتخاب نقش</option>
+              {roles.map((role) => (
+                <option key={role._id} value={role._id}>
+                  {role.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            واحد سازمانی
+            <input name="unit" defaultValue={user?.unit} />
+          </label>
+        </div>
         <label className="inline">
           <input
             type="checkbox"
@@ -140,7 +142,7 @@ export function UserEditor({ user, roles, onDone, onClose }) {
         {!wide && (
           <div className="scopes">
             {scopes.map((scope, i) => (
-              <fieldset key={i}>
+              <fieldset className="users-form-grid" key={i}>
                 <legend>محدودهٔ {(i + 1).toLocaleString("fa")}</legend>
                 {Object.entries(labels).map(([key, label]) => (
                   <label key={key}>
@@ -201,21 +203,27 @@ export function UserEditor({ user, roles, onDone, onClose }) {
         {(error || (!wide && options.error)) && (
           <p role="alert">{error || options.error}</p>
         )}
-        <div className="toolbar">
+        <div className="users-dialog-actions">
           <button
-            className="primary"
+            type="button"
+            className="users-button"
+            onClick={onClose}
+            disabled={busy}
+          >
+            انصراف
+          </button>
+          <button
+            className="users-button primary"
             disabled={
               busy || (!wide && (options.loading || Boolean(options.error)))
             }
           >
             ذخیره
           </button>
-          <button type="button" onClick={onClose} disabled={busy}>
-            انصراف
-          </button>
           {user && (
             <button
               type="button"
+              className="users-button"
               disabled={busy}
               onClick={() =>
                 void save({ active: !user.active, version: user.version })

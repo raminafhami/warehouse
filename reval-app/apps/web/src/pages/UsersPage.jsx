@@ -1,5 +1,9 @@
-import { openPrintPreview } from "../components/PrintPreview.jsx";
+import "./UsersPage.css";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { FormDialog } from "../components/FormDialog.jsx";
+import { Icon } from "../components/Icon.jsx";
+import { openReportPrintPreview } from "../components/PrintPreview.jsx";
 import { Pagination } from "../components/Pagination.jsx";
 import { useResource } from "../components/useResource.js";
 import { errorMessage, request } from "../request/identity.js";
@@ -8,7 +12,7 @@ import { UserEditor } from "./UserEditor.jsx";
 
 /** @typedef {import("../request/identity.js").User} User */
 /** @typedef {import("../request/identity.js").Catalogue} Catalogue */
-const empty = /** @type {{ data: User[], count: number }} */ ({
+const empty = /** @type {{data:User[],count:number}} */ ({
   data: [],
   count: 0,
 });
@@ -18,29 +22,48 @@ const noRoles = /** @type {Catalogue} */ ({
   actions: {},
 });
 const noLineFilters =
-  /** @type {{ all: number, shared: number, lines: { id: string, name: string, code: string, branchCode: string, count: number }[] }} */ ({
+  /** @type {{all:number,shared:number,lines:{id:string,name:string,count:number}[],scopeLabels:Record<string,{name:string,code:string,kind:string}>}} */ ({
     all: 0,
     shared: 0,
     lines: [],
+    scopeLabels: {},
   });
+const fa = new Intl.NumberFormat("fa-IR");
+const scopeTitles = {
+  branchId: "شعبه",
+  warehouseId: "انبار",
+  lineId: "خط",
+  stationId: "ایستگاه",
+};
 
-/** @param {{ profile: import("../request/identity.js").Profile }} props */
+/** @param {{profile:import("../request/identity.js").Profile}} props */
 export function UsersPage({ profile }) {
-  const [tab, setTab] = useState("users");
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "roles" ? "roles" : "users";
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState("");
   const [line, setLine] = useState("");
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState(
-    /** @type {User | null | undefined} */ (undefined),
+    /** @type {User|null|undefined} */ (undefined),
   );
-  const [printError, setPrintError] = useState("");
-  const query = new URLSearchParams({ page: String(page), q: search });
-  if (line) query.set("line", line);
+  const [preview, setPreview] = useState(/** @type {User|null} */ (null));
+  const [newRole, setNewRole] = useState(false);
+  const [error, setError] = useState("");
+  const [printing, setPrinting] = useState(false);
+  const query = new URLSearchParams({
+    page: String(page),
+    q: search,
+    ...(line ? { line } : {}),
+  });
   const catalogue = useResource("/roles", noRoles, revision);
-  const users = useResource("/users?" + query, empty, revision);
-  const lineFilters = useResource(
-    "/users/line-filters",
+  const users = useResource(
+    tab === "users" ? "/users?" + query : null,
+    empty,
+    revision,
+  );
+  const filters = useResource(
+    "/users/line-filters?names=true",
     noLineFilters,
     revision,
   );
@@ -52,117 +75,210 @@ export function UsersPage({ profile }) {
       role._id !== "superadmin" &&
       (administrator || !role.permissions.includes("users:users")),
   );
-
+  const refresh = () => setRevision((value) => value + 1);
+  /** @param {User} user */
+  const roleName = (user) =>
+    roles.find((role) => role._id === user.roleId)?.name ?? user.roleId;
+  /** @param {User} user */
+  function userLines(user) {
+    const ids = [
+      ...new Set(
+        user.scopes.flatMap((scope) => (scope.lineId ? [scope.lineId] : [])),
+      ),
+    ];
+    return (
+      ids
+        .map((id) => filters.data.scopeLabels[id]?.name ?? "خط بایگانی")
+        .join("، ") || "همه"
+    );
+  }
+  /** @param {User} user */
+  function scopes(user) {
+    if (user.organizationWide) return "همه";
+    return (
+      user.scopes
+        .map((scope) =>
+          Object.entries(scope)
+            .map(
+              ([key, id]) =>
+                filters.data.scopeLabels[id]?.name ??
+                scopeTitles[/** @type {keyof typeof scopeTitles} */ (key)] ??
+                "محدوده",
+            )
+            .join(" · "),
+        )
+        .filter(Boolean)
+        .join("، ") || "—"
+    );
+  }
   async function printUsers() {
-    setPrintError("");
+    setPrinting(true);
+    setError("");
     try {
-      await request("/users/export?" + query);
-      openPrintPreview();
-    } catch (error) {
-      setPrintError(errorMessage(error));
+      const exportQuery = new URLSearchParams(query);
+      exportQuery.delete("page");
+      exportQuery.set("all", "true");
+      /** @type {{data:User[],count:number}} */
+      const result = await request("/users/export?" + exportQuery);
+      openReportPrintPreview({
+        title: "فهرست کاربران و نقش‌ها",
+        context: [
+          line === "shared"
+            ? "واحدهای مشترک"
+            : line
+              ? (filters.data.scopeLabels[line]?.name ?? "خط تولید")
+              : "همه کاربران",
+          ...(search ? [search] : []),
+        ],
+        headers: [
+          "نام",
+          "نام کاربری",
+          "نقش",
+          "واحد",
+          "خط تولید",
+          "محدودیت دسترسی",
+          "وضعیت",
+        ],
+        rows: result.data.map((user) => [
+          user.name,
+          user.username,
+          roleName(user),
+          user.unit || "—",
+          userLines(user),
+          scopes(user),
+          user.active ? "فعال" : "غیرفعال",
+        ]),
+      });
+    } catch (issue) {
+      setError(errorMessage(issue));
+    } finally {
+      setPrinting(false);
     }
   }
-
+  const problem = catalogue.error || filters.error || users.error || error;
+  const role = preview && roles.find((item) => item._id === preview.roleId);
   return (
-    <>
+    <div className="users-screen">
       <header className="page-header">
         <h1>کاربران، نقش‌ها و سطح دسترسی</h1>
         <div className="toolbar">
           {tab === "users" && profile.permissions.includes("users:pdf") && (
             <button
-              disabled={users.loading || Boolean(users.error)}
+              className="users-button small"
+              disabled={
+                printing ||
+                users.loading ||
+                filters.loading ||
+                catalogue.loading ||
+                Boolean(problem)
+              }
               onClick={() => void printUsers()}
             >
-              PDF
+              <Icon name="pdf" size={15} /> PDF
             </button>
           )}
           {tab === "users" && manage && (
             <button
-              className="primary"
+              className="users-button primary"
               disabled={!assignable.length}
               onClick={() => setEditor(null)}
             >
-              کاربر جدید
+              + کاربر جدید
+            </button>
+          )}
+          {tab === "roles" && administrator && manage && (
+            <button
+              className="users-button primary"
+              onClick={() => setNewRole(true)}
+            >
+              + نقش جدید
             </button>
           )}
         </div>
       </header>
-      <div className="tabs">
-        <button aria-pressed={tab === "users"} onClick={() => setTab("users")}>
-          کاربران {lineFilters.data.all.toLocaleString("fa-IR")}
+      <nav className="users-tabs" aria-label="کاربران و دسترسی">
+        <button
+          aria-pressed={tab === "users"}
+          onClick={() => {
+            setParams({});
+            setError("");
+          }}
+        >
+          کاربران <span>{fa.format(filters.data.all)}</span>
         </button>
-        <button aria-pressed={tab === "roles"} onClick={() => setTab("roles")}>
-          نقش‌ها و ماتریس دسترسی {roles.length.toLocaleString("fa-IR")}
+        <button
+          aria-pressed={tab === "roles"}
+          onClick={() => {
+            setParams({ tab: "roles" });
+            setError("");
+          }}
+        >
+          نقش‌ها و ماتریس دسترسی <span>{fa.format(roles.length)}</span>
         </button>
-      </div>
-      {(catalogue.error || printError) && (
-        <p role="alert">{catalogue.error || printError}</p>
+      </nav>
+      {problem && (
+        <p className="users-error" role="alert">
+          {problem}
+        </p>
       )}
       {tab === "users" ? (
-        <section className="panel">
-          <div className="panel-heading user-filters">
-            <div className="chips" aria-label="خط تولید">
+        <section className="panel users-card">
+          <div className="users-filter-bar">
+            <div className="users-segments" role="group" aria-label="خط تولید">
               {[
-                { id: "", label: "همه", count: lineFilters.data.all },
-                {
-                  id: "shared",
-                  label: "واحدهای مشترک",
-                  count: lineFilters.data.shared,
-                },
-                ...lineFilters.data.lines.map((item) => ({
-                  id: item.id,
-                  label: item.name,
-                  count: item.count,
-                })),
-              ].map(({ id, label, count }) => (
+                { id: "", name: "همه", count: filters.data.all },
+                { id: "shared", name: "واحدهای مشترک", count: undefined },
+                ...filters.data.lines,
+              ].map((row) => (
                 <button
+                  key={row.id}
                   type="button"
-                  key={id}
-                  aria-pressed={line === id}
-                  disabled={lineFilters.loading || Boolean(lineFilters.error)}
+                  aria-pressed={line === row.id}
                   onClick={() => {
-                    setLine(id);
+                    setLine(row.id);
                     setPage(0);
                   }}
                 >
-                  {label} ({count.toLocaleString("fa-IR")})
+                  {row.name}
+                  {row.count !== undefined
+                    ? " (" + fa.format(row.count) + ")"
+                    : ""}
                 </button>
               ))}
             </div>
-            <label>
-              جست‌وجوی کاربر
-              <input
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setPage(0);
-                }}
-              />
-            </label>
+            <input
+              aria-label="جست‌وجوی کاربر"
+              placeholder="جست‌وجوی کاربر"
+              maxLength={100}
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(0);
+              }}
+            />
           </div>
-          {(users.error || lineFilters.error) && (
-            <p className="panel-pad" role="alert">
-              {users.error || lineFilters.error}
-            </p>
-          )}
           <div className="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>کاربر</th>
-                  <th>نقش</th>
-                  <th>واحد</th>
-                  <th>خط تولید</th>
-                  <th>محدودیت دسترسی</th>
-                  <th>وضعیت</th>
-                  {manage && <th>عملیات</th>}
+                  {[
+                    "کاربر",
+                    "نقش",
+                    "واحد",
+                    "خط تولید",
+                    "محدودیت دسترسی",
+                    "وضعیت",
+                  ].map((item) => (
+                    <th key={item}>{item}</th>
+                  ))}
+                  <th aria-label="عملیات" />
                 </tr>
               </thead>
               <tbody>
                 {users.data.data.map((user) => (
                   <tr key={user.id}>
                     <td>
-                      <div className="toolbar user-cell">
+                      <div className="users-person">
                         <span className="avatar" aria-hidden="true">
                           {user.name
                             .split(/\s+/)
@@ -170,75 +286,82 @@ export function UsersPage({ profile }) {
                             .map((name) => name[0])
                             .join("‌")}
                         </span>
-                        <div>
+                        <span>
                           <strong>{user.name}</strong>
-                          <br />
-                          <small dir="ltr">{user.username}</small>
-                        </div>
+                          {user.id === profile.id && (
+                            <span className="users-you">شما</span>
+                          )}
+                          <small>
+                            <bdi>{user.username}</bdi>
+                          </small>
+                        </span>
                       </div>
                     </td>
-                    <td>
-                      {roles.find((role) => role._id === user.roleId)?.name ??
-                        user.roleId}
-                    </td>
+                    <td>{roleName(user)}</td>
                     <td>{user.unit || "—"}</td>
+                    <td className="users-muted">{userLines(user)}</td>
+                    <td className="users-muted">{scopes(user)}</td>
                     <td>
-                      {user.organizationWide
-                        ? "همه"
-                        : [
-                            ...new Set(
-                              user.scopes.flatMap((scope) => {
-                                const line = lineFilters.data.lines.find(
-                                  (item) => item.id === scope.lineId,
-                                );
-                                return line ? [line.name] : [];
-                              }),
-                            ),
-                          ].join(" · ") || "—"}
-                    </td>
-                    <td>
-                      {user.organizationWide
-                        ? "کل سازمان"
-                        : user.scopes.length.toLocaleString("fa") + " محدوده"}
-                    </td>
-                    <td>
-                      <span className={user.active ? "badge active" : "badge"}>
+                      <span
+                        className={
+                          "users-status " + (user.active ? "active" : "")
+                        }
+                      >
                         {user.active ? "فعال" : "غیرفعال"}
                       </span>
                     </td>
-                    {manage && (
-                      <td>
-                        {user.id !== profile.id &&
+                    <td>
+                      <div className="users-row-actions">
+                        <button
+                          type="button"
+                          className="users-eye"
+                          aria-label={"مشاهدهٔ دسترسی " + user.name}
+                          onClick={() => setPreview(user)}
+                        >
+                          <Icon name="eye" size={15} />
+                        </button>
+                        {manage &&
+                          user.id !== profile.id &&
                           assignable.some(
-                            (role) => role._id === user.roleId,
+                            (item) => item._id === user.roleId,
                           ) && (
-                            <button onClick={() => setEditor(user)}>
-                              ویرایش
+                            <button
+                              className="users-button small"
+                              onClick={() => setEditor(user)}
+                            >
+                              <Icon name="edit" size={15} /> ویرایش
                             </button>
                           )}
-                      </td>
-                    )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           {users.loading ? (
-            <p className="panel-pad" role="status">
+            <p className="users-empty" role="status">
               در حال دریافت…
             </p>
           ) : (
-            !users.data.count && <p className="panel-pad">کاربری پیدا نشد.</p>
+            !users.data.count && <p className="users-empty">کاربری پیدا نشد.</p>
           )}
-          <Pagination page={page} count={users.data.count} onPage={setPage} />
+          {users.data.count > 12 && (
+            <Pagination page={page} count={users.data.count} onPage={setPage} />
+          )}
         </section>
       ) : catalogue.loading && !roles.length ? (
         <p role="status">در حال دریافت نقش‌ها…</p>
       ) : (
         <RoleEditor
           catalogue={catalogue.data}
-          editable={administrator}
-          onSaved={() => setRevision((value) => value + 1)}
+          editable={administrator && manage}
+          creating={newRole}
+          onCloseCreate={() => setNewRole(false)}
+          onSaved={refresh}
+          revision={revision}
+          onPreview={setPreview}
+          describeScope={scopes}
         />
       )}
       {editor !== undefined && (
@@ -248,10 +371,70 @@ export function UsersPage({ profile }) {
           onClose={() => setEditor(undefined)}
           onDone={() => {
             setEditor(undefined);
-            setRevision((value) => value + 1);
+            refresh();
           }}
         />
       )}
-    </>
+      {preview && (
+        <FormDialog
+          title={"دسترسی‌های " + preview.name}
+          className="users-dialog users-dialog-wide"
+          onClose={() => setPreview(null)}
+        >
+          <div className="users-preview">
+            <dl>
+              <div>
+                <dt>نام کاربری</dt>
+                <dd>
+                  <bdi>{preview.username}</bdi>
+                </dd>
+              </div>
+              <div>
+                <dt>نقش</dt>
+                <dd>{roleName(preview)}</dd>
+              </div>
+              <div>
+                <dt>خط تولید</dt>
+                <dd>{userLines(preview)}</dd>
+              </div>
+              <div>
+                <dt>محدودیت دسترسی</dt>
+                <dd>{scopes(preview)}</dd>
+              </div>
+              <div>
+                <dt>وضعیت</dt>
+                <dd>{preview.active ? "فعال" : "غیرفعال"}</dd>
+              </div>
+            </dl>
+            {preview.active && role && (
+              <ul>
+                {Object.entries(catalogue.data.modules).flatMap(
+                  ([key, label]) => {
+                    const actions = Object.entries(
+                      catalogue.data.actions,
+                    ).filter(([id]) =>
+                      role.permissions.includes(key + ":" + id),
+                    );
+                    return actions.length
+                      ? [
+                          <li key={key}>
+                            <strong>{label}</strong> ·{" "}
+                            {actions.map(([, title]) => title).join("، ")}
+                          </li>,
+                        ]
+                      : [];
+                  },
+                )}
+              </ul>
+            )}
+            <div className="users-dialog-actions">
+              <button className="users-button" onClick={() => setPreview(null)}>
+                بستن
+              </button>
+            </div>
+          </div>
+        </FormDialog>
+      )}
+    </div>
   );
 }

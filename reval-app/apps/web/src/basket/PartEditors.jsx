@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { FormDialog } from "../components/FormDialog.jsx";
+import { Icon } from "../components/Icon.jsx";
 import { useResource } from "../components/useResource.js";
 import { errorMessage } from "../request/identity.js";
 import { useCommand } from "../request/useCommand.js";
@@ -10,106 +12,155 @@ import { useCommand } from "../request/useCommand.js";
 
 const noStock = /** @type {import("./api.js").Stock[]} */ ([]);
 
-/** @param {{basket:Basket,need:Need,close:()=>void,saved:(part:Part)=>void}} props */
-export function PartLabelEditor({ basket, need, close, saved }) {
-  const [q, setQuery] = useState("");
-  const [source, setSource] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const command = useCommand();
+/** @param {{basket:Basket,need:Need,label?:import("./api.js").PartLabel,bound?:Part,previous?:Part,locked:boolean,access:import("./api.js").Detail["access"],onPrint:()=>void,onScan:(code:string,custodyId:string)=>Promise<boolean>}} props */
+export function PartPicking({
+  basket,
+  need,
+  label,
+  bound,
+  previous,
+  locked,
+  access,
+  onPrint,
+  onScan,
+}) {
+  const [picked, setPicked] = useState("");
+  const [code, setCode] = useState("");
   const stock = useResource(
-    "/basket/" +
-      basket.id +
-      "/stock?" +
-      new URLSearchParams({ skuId: need.skuId, q }),
+    bound
+      ? null
+      : "/basket/" +
+          basket.id +
+          "/stock?" +
+          new URLSearchParams({ skuId: need.skuId }),
     noStock,
-    0,
+    basket.version,
   );
-  /** @param {import("react").FormEvent<HTMLFormElement>} event */
-  async function create(event) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    const quantity = new FormData(event.currentTarget).get("quantity");
-    try {
-      /** @type {{basket:Basket,part:Part}} */
-      const result = await command("/basket/" + basket.id + "/parts", {
-        version: basket.version,
-        skuId: need.skuId,
-        custodyId: source,
-        quantity,
-      });
-      saved(result.part);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const source = stock.data.find((item) => item.id === picked) ?? stock.data[0];
+  const format = (/** @type {string} */ amount) =>
+    Number(amount).toLocaleString("fa-IR", { maximumFractionDigits: 6 });
+
   return (
-    <FormDialog
-      title={"تولید برچسب قطعه · " + need.skuCode}
-      onClose={close}
-      busy={busy}
-    >
-      <form onSubmit={create}>
-        <label>
-          جست‌وجوی کارتن
-          <input
-            value={q}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setSource("");
-            }}
-          />
-        </label>
-        <label>
-          کارتن مبدأ
-          <select
-            name="custodyId"
-            value={source}
-            onChange={(event) => setSource(event.target.value)}
-            required
-          >
-            <option value="">انتخاب کارتن</option>
-            {stock.data.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.cartonCode} · ماندهٔ خط {row.line}
-              </option>
+    <>
+      {label && <bdi className="basket-part-id">{label.code}</bdi>}
+      <div className="basket-part-form">
+        <label>۱. کارتن مبدأ (موجودی در اختیار تولید)</label>
+        {bound ? (
+          <span className="basket-source-card selected">
+            <bdi>{bound.cartonCode}</bdi>
+          </span>
+        ) : (
+          <>
+            {stock.loading && <p role="status">در حال دریافت موجودی خط…</p>}
+            {stock.error && <p role="alert">{stock.error}</p>}
+            {!stock.loading && !stock.error && !stock.data.length && (
+              <div className="basket-alert">
+                کارتن «<bdi>{need.skuCode}</bdi>» در خط موجود نیست.{" "}
+                <Link to="/handover">درخواست قطعه</Link>
+              </div>
+            )}
+            {stock.data.map((item) => (
+              <button
+                type="button"
+                key={item.id}
+                className={
+                  "basket-source-card" +
+                  (source?.id === item.id ? " selected" : "")
+                }
+                aria-pressed={source?.id === item.id}
+                disabled={locked}
+                onClick={() => setPicked(item.id)}
+              >
+                <bdi>{item.cartonCode}</bdi>
+                <span>باقی‌مانده {format(item.line)}</span>
+              </button>
             ))}
-          </select>
-        </label>
-        <label>
-          مقدار
-          <input
-            name="quantity"
-            dir="ltr"
-            inputMode="decimal"
-            required
-            maxLength={34}
-            defaultValue={need.quantity}
-          />
-        </label>
-        {!stock.loading && !stock.data.length && (
-          <p>موجودی قابل تخصیص در خط پیدا نشد.</p>
+          </>
         )}
-        {(error || stock.error) && <p role="alert">{error || stock.error}</p>}
-        <div className="toolbar">
+      </div>
+      {access.create && (
+        <div className="basket-part-form">
+          <label>۲. تولید و چاپ برچسب، نصب روی قطعه</label>
           <button
-            className="primary"
-            disabled={busy || stock.loading || !source}
+            type="button"
+            className={
+              "basket-button" +
+              (label && label.printed !== false ? "" : " dark")
+            }
+            disabled={locked}
+            onClick={onPrint}
           >
-            تولید و پیش‌نمایش
-          </button>
-          <button type="button" disabled={busy} onClick={close}>
-            انصراف
+            <Icon name="printer" />
+            {label && label.printed !== false
+              ? "چاپ مجدد برچسب"
+              : "چاپ برچسب قطعه"}
           </button>
         </div>
-      </form>
-    </FormDialog>
+      )}
+      {access.scan && (
+        <form
+          className="basket-part-form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (await onScan(code, source?.id ?? "")) setCode("");
+          }}
+        >
+          <label htmlFor="basket-scan-part">۳. اسکن برچسب نصب‌شده</label>
+          <div className="basket-scan">
+            <Icon name="scan" />
+            <input
+              id="basket-scan-part"
+              name="partCode"
+              aria-label="اسکن برچسب قطعه"
+              placeholder="اسکن برچسب قطعه…"
+              dir="ltr"
+              required
+              maxLength={80}
+              autoFocus
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+            />
+            <button
+              type="submit"
+              className="basket-button primary"
+              disabled={locked}
+            >
+              ثبت
+            </button>
+          </div>
+          {access.demo && label && label.printed !== false && (
+            <div className="basket-scan-examples">
+              <button type="button" onClick={() => setCode(label.code)}>
+                برچسب صحیح
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setCode("356938035643809-" + label.skuCode + "-01")
+                }
+              >
+                برچسب گوشی دیگر
+              </button>
+              {previous && (
+                <button type="button" onClick={() => setCode(previous.code)}>
+                  اسکن تکراری
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  setCode(label.code.replace(/-[^-]+-([^-]+)$/, "-OTHER-$1"))
+                }
+              >
+                نوع اشتباه
+              </button>
+            </div>
+          )}
+        </form>
+      )}
+    </>
   );
 }
-
 /** @param {{basket:Basket,part:Part,close:()=>void,saved:()=>void}} props */
 export function RemovePartEditor({ basket, part, close, saved }) {
   const [busy, setBusy] = useState(false);

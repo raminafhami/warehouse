@@ -1,10 +1,14 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { BarcodeLabel } from "../components/BarcodeLabel.jsx";
+import { Icon } from "../components/Icon.jsx";
+import { openReportPrintPreview } from "../components/PrintPreview.jsx";
+import { assemblyDate } from "../assembly/api.js";
 import { Pagination } from "../components/Pagination.jsx";
 import { StatusStrip } from "../components/StatusStrip.jsx";
 import { useResource } from "../components/useResource.js";
-import { errorMessage } from "../request/identity.js";
+import { errorMessage, request } from "../request/identity.js";
+import "./TraceQuality.css";
 import { useCommand } from "../request/useCommand.js";
 
 const statusLabels = {
@@ -13,15 +17,22 @@ const statusLabels = {
   passed: "تأییدشده",
   packed: "بسته‌بندی‌شده",
 };
-/** @typedef {{id:string,code:string,modelName:string,colorName:string,lineName:string,status:keyof typeof statusLabels}} Phone */
+/** @typedef {{id:string,code:string,imei?:string,modelName:string,colorName:string,lineName:string,status:keyof typeof statusLabels}} Phone */
+/** @typedef {{id:string,numbers:string[],modelName:string,qcPassedAt:string,packedAt?:string,approver?:string,hamtaStatus?:string,status:keyof typeof statusLabels}} RecentPhone */
 
-export function FinalQualityPage() {
+/** @param {{pdf?:boolean}} props */
+export function FinalQualityPage({ pdf }) {
   const [query, setQuery] = useState(""),
     [modelId, setModel] = useState(""),
     [page, setPage] = useState(0);
   const [params, setParams] = useSearchParams();
   const [revision, reload] = useState(0);
-  const view = params.get("view") === "packing" ? "packing" : "testing";
+  const [recentPage, setRecentPage] = useState(0);
+  const [printError, setPrintError] = useState("");
+  const view =
+    params.get("view") === "packing" || params.get("tab") === "pack"
+      ? "packing"
+      : "testing";
   const filters = new URLSearchParams({
     q: query,
     modelId,
@@ -30,26 +41,71 @@ export function FinalQualityPage() {
   });
   const record = useResource(
     "/final-qc?" + filters,
-    /** @type {{items:Phone[],models:{id:string,name:string}[],count:number,statuses:Partial<Record<keyof typeof statusLabels,number>>}} */ ({
+    /** @type {{items:Phone[],models:{id:string,name:string}[],count:number,packedToday:number,statuses:Partial<Record<keyof typeof statusLabels,number>>}} */ ({
       items: [],
       models: [],
       count: 0,
+      packedToday: 0,
       statuses: {},
     }),
     revision,
   );
+  const recent = useResource(
+    "/final-qc/recent?size=6&page=" + recentPage,
+    /** @type {{items:RecentPhone[],count:number}} */ ({ items: [], count: 0 }),
+    revision,
+  );
   const selectedId = params.get("phone") ?? record.data.items[0]?.id;
+  const stats = record.data.statuses;
+  async function print() {
+    setPrintError("");
+    try {
+      /** @type {{items:RecentPhone[],count:number}} */
+      const report = await request("/final-qc/recent?print=true");
+      openReportPrintPreview({
+        title: "گزارش کیفیت نهایی و بسته‌بندی",
+        headers: [
+          "IMEI1",
+          "IMEI2",
+          "مدل",
+          "تأیید QC",
+          "تأییدکننده",
+          "بسته‌بندی",
+        ],
+        context: report.count > report.items.length ? ["۵۰۰ ردیف اخیر"] : [],
+        rows: report.items.map((row) => [
+          row.numbers[0],
+          row.numbers[1] ?? "—",
+          row.modelName,
+          assemblyDate(row.qcPassedAt),
+          row.approver ?? "—",
+          row.packedAt ? assemblyDate(row.packedAt) : "در انتظار",
+        ]),
+      });
+    } catch (error) {
+      setPrintError(errorMessage(error));
+    }
+  }
   return (
-    <div className="page-stack">
-      <h1>کنترل کیفیت نهایی و بسته‌بندی</h1>
+    <div className="page-stack qc-reference final-quality-reference">
+      <header className="page-header">
+        <h1>کنترل کیفیت نهایی و بسته‌بندی</h1>
+        {pdf && (
+          <button className="trace-output" onClick={() => void print()}>
+            <Icon name="pdf" /> PDF
+          </button>
+        )}
+      </header>
+      {printError && <p role="alert">{printError}</p>}
       <StatusStrip
-        items={Object.entries(statusLabels).map(([key, label]) => ({
-          label,
-          value: record.loading
-            ? undefined
-            : (record.data.statuses?.[
-                /** @type {keyof typeof statusLabels} */ (key)
-              ] ?? 0),
+        items={[
+          { label: "صف QC نهایی", value: stats.testing ?? 0 },
+          { label: "مردود · در حال اصلاح", value: stats.rework ?? 0 },
+          { label: "در انتظار بسته‌بندی", value: stats.passed ?? 0 },
+          { label: "بسته‌بندی‌شده (امروز)", value: record.data.packedToday },
+        ].map((item) => ({
+          ...item,
+          value: record.loading || record.error ? undefined : item.value,
         }))}
       />
       <div className="tabs">
@@ -70,10 +126,8 @@ export function FinalQualityPage() {
               {!record.loading && !record.error && (
                 <span className="tab-count">
                   {(key === "testing"
-                    ? (record.data.statuses.testing ?? 0) +
-                      (record.data.statuses.rework ?? 0)
-                    : (record.data.statuses.passed ?? 0) +
-                      (record.data.statuses.packed ?? 0)
+                    ? (stats.testing ?? 0)
+                    : (stats.passed ?? 0)
                   ).toLocaleString("fa")}
                 </span>
               )}
@@ -85,7 +139,7 @@ export function FinalQualityPage() {
         <section className="panel page-stack">
           <div className="panel-heading">
             <h2>
-              {view === "testing" ? "گوشی‌های آماده آزمون" : "صف بسته‌بندی"}
+              {view === "testing" ? "صف کنترل کیفیت نهایی" : "صف بسته‌بندی"}
             </h2>
           </div>
           <div className="toolbar panel-pad">
@@ -128,16 +182,23 @@ export function FinalQualityPage() {
                   to={"?" + new URLSearchParams({ view, phone: phone.id })}
                   aria-current={selectedId === phone.id ? "true" : undefined}
                 >
-                  <bdi>{phone.code}</bdi>
+                  <bdi>{phone.imei ?? phone.code}</bdi>
                   <span className="badge">{statusLabels[phone.status]}</span>
                   <small>
-                    {phone.modelName} · {phone.colorName} · {phone.lineName}
+                    {phone.modelName} · {phone.colorName} · {phone.code}
                   </small>
                 </Link>
               </li>
             ))}
           </ul>
-          <Pagination page={page} count={record.data.count} onPage={setPage} />
+          {record.data.count > 12 && (
+            <Pagination
+              reference
+              page={page}
+              count={record.data.count}
+              onPage={setPage}
+            />
+          )}
         </section>
         {selectedId ? (
           <FinalQualityDetail
@@ -153,6 +214,67 @@ export function FinalQualityPage() {
           </section>
         )}
       </div>
+      <section className="panel">
+        <header className="panel-heading">
+          <h2>گوشی‌های تکمیل‌شده اخیر</h2>
+        </header>
+        {recent.error && (
+          <p className="panel-pad" role="alert">
+            {recent.error}
+          </p>
+        )}
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                {["IMEI", "تکمیل", "تأییدکننده", "همتا", "وضعیت گوشی"].map(
+                  (item) => (
+                    <th key={item}>{item}</th>
+                  ),
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {recent.data.items.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <Link to={"/trace?q=" + encodeURIComponent(row.numbers[0])}>
+                      <bdi>{row.numbers[0]}</bdi>
+                    </Link>
+                  </td>
+                  <td>{assemblyDate(row.qcPassedAt)}</td>
+                  <td>{row.approver ?? "—"}</td>
+                  <td>
+                    {{
+                      pending: "در انتظار",
+                      submitted: "ارسال‌شده",
+                      error: "خطا",
+                      activated: "فعال",
+                    }[
+                      /** @type {"pending"|"submitted"|"error"|"activated"} */ (
+                        row.hamtaStatus
+                      )
+                    ] ?? "—"}
+                  </td>
+                  <td>{statusLabels[row.status]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!recent.loading && !recent.error && !recent.data.items.length && (
+          <p className="panel-pad">گوشی تکمیل‌شده‌ای یافت نشد.</p>
+        )}
+        {recent.data.count > 6 && (
+          <Pagination
+            reference
+            page={recentPage}
+            size={6}
+            count={recent.data.count}
+            onPage={setRecentPage}
+          />
+        )}
+      </section>
     </div>
   );
 }
@@ -266,7 +388,21 @@ export function FinalQualityDetail({ selectedId, onUpdated }) {
         {(error || loadError) && <p role="alert">{error || loadError}</p>}
         {status === "testing" && (
           <>
-            <h2>چک‌لیست آزمون نهایی · تلاش {round}</h2>
+            <header className="page-header">
+              <h2>چک‌لیست تست سلامت کلی</h2>
+              {access.check && (
+                <button
+                  disabled={
+                    blocked ||
+                    current.some((row) => row.outcome === "fail") ||
+                    current.length >= Object.keys(checks).length
+                  }
+                  onClick={() => void save("check-all", {})}
+                >
+                  ثبت قبول برای همه
+                </button>
+              )}
+            </header>
             {Object.entries(checks).map(([item, label]) => {
               const test = current.find((row) => row.item === item);
               return (
@@ -477,6 +613,12 @@ export function FinalQualityDetail({ selectedId, onUpdated }) {
             code,
             src: "/api/v1" + path + "/label/" + (index + 2),
           }))}
+          packing={{
+            kind: "box",
+            model: unit.modelName,
+            color: unit.colorName,
+            footnote: unit.code,
+          }}
           onClose={() => setPreview(false)}
         />
       )}

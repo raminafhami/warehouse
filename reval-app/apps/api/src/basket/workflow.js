@@ -67,8 +67,8 @@ export function assertVersion(basket, input, statuses) {
     throw conflict("وضعیت فعلی سبد برای این عملیات معتبر نیست.");
 }
 
-/** @param {Store} store @param {import("../imei/store.js").Order} order @param {string} actorId @param {Session} session */
-export async function prepareBasket(store, order, actorId, session) {
+/** @param {Store} store @param {import("../imei/store.js").Order} order @param {string} actorId @param {Session} session @param {string} boardImei */
+export async function prepareBasket(store, order, actorId, session, boardImei) {
   const catalog = catalogStore(store.imei.database);
   await activeReference(catalog, "lines", order.lineId, session);
   const bom = await catalog.versions.findOne(
@@ -80,6 +80,7 @@ export async function prepareBasket(store, order, actorId, session) {
   const existing = await store.imei.units.findOne(
     {
       orderId: String(order._id),
+      numbers: boardImei,
       state: "allocated",
       basketId: { $exists: false },
       imeiError: { $exists: false },
@@ -89,7 +90,14 @@ export async function prepareBasket(store, order, actorId, session) {
   );
   const unit = existing
     ? publicRow(existing)
-    : await allocateUnit(store.imei, order, actorId, session);
+    : await allocateUnit(
+        store.imei,
+        order,
+        actorId,
+        session,
+        undefined,
+        boardImei,
+      );
   const _id = new ObjectId();
   const attached = await store.imei.units.updateOne(
     {
@@ -121,6 +129,7 @@ export async function prepareBasket(store, order, actorId, session) {
     routingVersionId: order.routingVersionId,
     needs: bom.lines,
     status: "preparing",
+    operatorId: actorId,
     version: 0,
     at: new Date(),
   };
@@ -217,6 +226,7 @@ export async function advance(store, basket, state, actorId, session) {
   await lockUnit(store, unit, session);
   const change = {
     status: state,
+    ...(state === "ready" ? { completedAt: new Date() } : {}),
     ...(state === "handed_over"
       ? { handedBy: actorId, handedAt: new Date() }
       : {}),

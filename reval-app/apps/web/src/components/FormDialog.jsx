@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
-/** @param {{title:string,onClose:()=>void,busy?:boolean,children:import("react").ReactNode}} props */
-export function FormDialog({ title, onClose, busy, children }) {
+/** @param {{title:string,onClose:()=>void,busy?:boolean,className?:string,children:import("react").ReactNode}} props */
+export function FormDialog({ title, onClose, busy, className = "", children }) {
   const ref = useRef(/** @type {HTMLDialogElement|null} */ (null));
   useEffect(() => {
     const dialog = ref.current;
@@ -10,7 +10,7 @@ export function FormDialog({ title, onClose, busy, children }) {
   }, []);
   return (
     <dialog
-      className="panel editor"
+      className={("panel editor " + className).trimEnd()}
       ref={ref}
       aria-label={title}
       onCancel={(event) => {

@@ -1,18 +1,26 @@
 import { request } from "../request/identity.js";
 
-/** @typedef {{ id: string, kind: string, code: string, name: string, parentId: string | null, scope: Record<string,string>, data: Record<string,any>, active: boolean, version: number }} Entry */
+/** @typedef {{ id: string, kind: string, code: string, name: string, parentId: string | null, scope: Record<string,string>, data: Record<string,any>, active: boolean, version: number, workspace?:{modelIds?:string[],warehouseStock?:string,lineStock?:string,skuCount?:number,shipmentCount?:number,partTotal?:number,defectCount?:number,locationCount?:number,materialCartons?:number,phones?:number} }} Entry */
 /** @typedef {{ data: Entry[], count: number }} EntryList */
-/** @typedef {{ id: string, revision: number, description: string, createdAt: string, lines?: {skuId:string, skuCode:string, quantity:string, stationCode:string}[], steps?: {stationId:string, stationCode:string, configuration: Record<string,unknown>}[] }} Revision */
+/** @typedef {{ id: string, revision: number, description: string, createdAt: string, produced?:number, lines?: {skuId:string, skuCode:string, quantity:string, stationCode:string}[], steps?: {stationId:string, stationCode:string, configuration: Record<string,unknown>}[] }} Revision */
 /** @typedef {{ key: string, label: string, type?: "number" | "check" | "lines" | "codes" | "comma", pick?: string, multiple?: boolean, optional?: boolean, initial?: string | number, hint?:string }} Field */
 
 export const groups = [
-  { title: "محصول و مدل‌ها", kinds: ["models", "colors"] },
-  { title: "قطعات", kinds: ["skus"] },
-  { title: "انواع قطعه", kinds: ["partTypes", "units"] },
-  { title: "ایستگاه‌های تولید", kinds: ["stations", "lines", "branches"] },
-  { title: "تعریف تست‌ها", kinds: ["tests"] },
-  { title: "انبارها و موقعیت‌ها", kinds: ["warehouses", "locations"] },
-  { title: "تأمین‌کنندگان", kinds: ["suppliers"] },
+  { key: "models", title: "محصول و مدل‌ها", kinds: ["models", "colors"] },
+  { key: "parts", title: "قطعات", kinds: ["skus"] },
+  { key: "types", title: "انواع قطعه", kinds: ["partTypes", "units"] },
+  {
+    key: "stations",
+    title: "ایستگاه‌های تولید",
+    kinds: ["stations", "lines", "branches"],
+  },
+  { key: "tests", title: "تعریف تست‌ها", kinds: ["tests"] },
+  {
+    key: "warehouses",
+    title: "انبارها و موقعیت‌ها",
+    kinds: ["warehouses", "locations"],
+  },
+  { key: "suppliers", title: "تأمین‌کنندگان", kinds: ["suppliers"] },
 ];
 
 /** @type {Record<string,string>} */

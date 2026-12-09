@@ -1,3 +1,7 @@
+import "../shipments/receiving.css";
+import { ShipmentPlacementFields } from "../shipments/ShipmentPlacementFields.jsx";
+import { FormDialog } from "../components/FormDialog.jsx";
+import { openReportPrintPreview } from "../components/PrintPreview.jsx";
 import { useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { BarcodeLabel } from "../components/BarcodeLabel.jsx";
@@ -6,9 +10,17 @@ import { errorMessage, request, RequestError } from "../request/identity.js";
 import {
   allowShipmentAction,
   dateLabel,
+  prepareWaybill,
   statusLabels,
   uploadWaybill,
 } from "../shipments/api.js";
+
+const discrepancyLabels = {
+  short: "کسری",
+  over: "اضافات",
+  damaged: "آسیب‌دیدگی",
+  type: "اختلاف نوع کالا",
+};
 
 const empty =
   /** @type {import("../shipments/api.js").ShipmentDetail | null} */ (null);
@@ -26,13 +38,16 @@ export function ShipmentDetailPage({ profile }) {
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const [selectedPallet, setSelectedPallet] = useState("");
-  const [showWaybill, setShowWaybill] = useState(false);
+  const [lot, setLot] = useState("");
+  const [cartonSku, selectCartonSku] = useState("");
+  const [placementPalletId, setPlacementPalletId] = useState("");
+  const [placementMode, setPlacementMode] = useState("scan");
   const [label, setLabel] = useState(
     /** @type {{code:string,title:string,all?:boolean}|null} */ (null),
   );
   const [retryingReceipt, setRetryingReceipt] = useState(false);
   const receiptAttempt = useRef(
-    /** @type {{key:string,body:{version:number,reason:string}} | null} */ (
+    /** @type {{key:string,body:{version:number,reason:string,kind:string}} | null} */ (
       null
     ),
   );
@@ -88,10 +103,45 @@ export function ShipmentDetailPage({ profile }) {
   const needsReason =
     shipment.scannedCartons !== shipment.expectedCartons ||
     loaded.cartons.some((item) => item.condition === "quarantine");
-  const pallet = loaded.pallets.some((item) => item.id === selectedPallet)
-    ? selectedPallet
-    : (loaded.pallets.at(-1)?.id ?? "");
+  const pallet = loaded.pallets.find((item) => item.id === selectedPallet);
+  /** @param {string | undefined} sku */
+  const defaultLot = (sku) =>
+    "LOT-" +
+    (sku?.split("-")[0] || "X") +
+    "-" +
+    shipment.waybillNumber.slice(-4);
   const inactive = busy || detail.loading || retryingReceipt;
+  const placementPallet = loaded.pallets.find(
+    (pallet) => pallet.id === placementPalletId,
+  );
+  const transfer =
+    profile.permissions.includes("inventory:transfer") &&
+    (profile.organizationWide ||
+      profile.scopes.some(
+        (scope) =>
+          Object.keys(scope).length > 0 &&
+          Object.entries(scope).every(
+            ([key, value]) => shipment.scope[key] === value,
+          ),
+      ));
+  const canMoveStock =
+    transfer && profile.permissions.includes("inventory:view");
+  const placementNeeded =
+    loaded.locations.length > 0 &&
+    loaded.pallets.some(
+      (pallet) =>
+        !pallet.placement &&
+        !loaded.cartons.some(
+          (carton) =>
+            carton.palletId === pallet.id && carton.state === "received",
+        ) &&
+        loaded.cartons.some(
+          (carton) =>
+            carton.palletId === pallet.id &&
+            carton.condition === "accepted" &&
+            carton.state === "scanned",
+        ),
+    );
 
   /** @param {FormEvent} event */
   function receive(event) {
@@ -103,6 +153,7 @@ export function ShipmentDetailPage({ profile }) {
       body: {
         version: shipment.version,
         reason: String(form.get("reason") ?? ""),
+        kind: String(form.get("kind") ?? ""),
       },
     };
     receiptAttempt.current = attempt;
@@ -135,7 +186,7 @@ export function ShipmentDetailPage({ profile }) {
     const file = new FormData(formElement).get("file");
     if (file instanceof File && file.size && id) {
       void perform(
-        () => uploadWaybill(id, file),
+        async () => uploadWaybill(id, await prepareWaybill(file)),
         "بارنامه بارگذاری شد.",
         () => formElement.reset(),
       );
@@ -148,14 +199,7 @@ export function ShipmentDetailPage({ profile }) {
     const formElement = event.currentTarget;
     const code = new FormData(formElement).get("palletCode");
     void perform(
-      async () => {
-        /** @type {import("../shipments/api.js").Pallet} */
-        const item = await request(base + "/pallets", {
-          method: "POST",
-          body: { code },
-        });
-        setSelectedPallet(item.id);
-      },
+      () => request(base + "/pallets", { method: "POST", body: { code } }),
       "پالت ثبت شد.",
       () => {
         formElement.reset();
@@ -177,17 +221,26 @@ export function ShipmentDetailPage({ profile }) {
         request(base + "/cartons", {
           method: "POST",
           body: {
-            palletId: pallet,
+            palletId: pallet?.id,
             code: form.get("cartonCode"),
             skuId: form.get("skuId"),
             lot: form.get("lot"),
+            boardImeis: String(form.get("boardImeis") ?? "")
+              .split(/[\s,،;]+/)
+              .filter(Boolean),
             invoice: form.get("invoice"),
             quantity: String(form.get("quantity") ?? ""),
             condition: form.get("condition"),
           },
         }),
-      "کارتن ثبت شد.",
+      code instanceof HTMLInputElement && code.value
+        ? "کارتن ثبت شد."
+        : "کارتن با شناسه سامانه ثبت شد.",
       () => {
+        const boardImeis = formElement.querySelector(
+          "textarea[name=boardImeis]",
+        );
+        if (boardImeis instanceof HTMLTextAreaElement) boardImeis.value = "";
         if (code instanceof HTMLInputElement) {
           code.value = "";
           code.focus();
@@ -211,367 +264,834 @@ export function ShipmentDetailPage({ profile }) {
     );
   }
 
+  const totals = new Map();
+  for (const carton of loaded.cartons) {
+    const quantity = Number(carton.quantity);
+    totals.set(carton.skuCode, (totals.get(carton.skuCode) ?? 0) + quantity);
+  }
+  const formatCount = new Intl.NumberFormat("fa-IR", {
+    maximumFractionDigits: 6,
+  });
+  const pieceCount = loaded.cartons.reduce(
+    (sum, carton) => sum + Number(carton.quantity),
+    0,
+  );
+  const mismatch = shipment.scannedCartons - shipment.expectedCartons;
+  const showReason = needsReason || retryingReceipt;
+
   return (
-    <>
+    <div className="receiving-screen receiving-detail">
       <header className="page-header">
         <div>
-          <Link to="/shipments">محموله‌ها</Link>
+          <Link className="receiving-crumb" to="/shipments">
+            ← بازگشت به فهرست محموله‌ها
+          </Link>
           <h1>
-            محمولهٔ <bdi>{shipment.code}</bdi>
+            محموله <bdi>{shipment.code}</bdi>
           </h1>
+          <p>
+            {shipment.supplierName} · بارنامه {shipment.waybillNumber} · ورود{" "}
+            {dateLabel.format(new Date(shipment.createdAt))} · دریافت‌کننده:{" "}
+            {shipment.createdByName ?? "—"}
+          </p>
         </div>
         <div className="toolbar">
-          {print && labelCodes.length > 0 && (
-            <button
-              onClick={() =>
-                setLabel({
-                  code: labelCodes[0],
-                  title: "برچسب‌های بارکد پالت و کارتن",
-                  all: true,
-                })
-              }
-            >
-              چاپ برچسب پالت و کارتن
-            </button>
-          )}
-          <span
-            className={
-              shipment.status === "approved" ? "badge active" : "badge"
-            }
-          >
+          <span className={"receiving-badge " + shipment.status}>
             {statusLabels[shipment.status]}
           </span>
+          {print && (
+            <>
+              <button
+                disabled={!labelCodes.length}
+                onClick={() =>
+                  setLabel({
+                    code: labelCodes[0],
+                    title: "برچسب‌های بارکد پالت و کارتن",
+                    all: true,
+                  })
+                }
+              >
+                <span aria-hidden="true">▧</span> چاپ برچسب پالت و کارتن
+              </button>
+              <button
+                onClick={() =>
+                  openReportPrintPreview({
+                    title: "رسید ورود محموله " + shipment.code,
+                    context: [
+                      shipment.supplierName +
+                        " · بارنامه " +
+                        shipment.waybillNumber,
+                    ],
+                    headers: ["پالت", "کارتن", "قطعه", "تعداد", "بچ", "موقعیت"],
+                    rows: loaded.cartons.map((carton) => [
+                      loaded.pallets.find((item) => item.id === carton.palletId)
+                        ?.code ?? "—",
+                      carton.code,
+                      carton.partName ?? carton.skuName ?? carton.skuCode,
+                      carton.quantity,
+                      carton.lot ?? "—",
+                      carton.locationCode ??
+                        (carton.state === "scanned"
+                          ? loaded.pallets.find(
+                              (item) => item.id === carton.palletId,
+                            )?.placement?.code
+                          : undefined) ??
+                        "—",
+                    ]),
+                  })
+                }
+              >
+                <span aria-hidden="true">▤</span> PDF
+              </button>
+            </>
+          )}
         </div>
       </header>
-      <section className="panel panel-pad shipment-summary">
-        <p>
-          {shipment.supplierName} · {shipment.warehouseName}
+
+      {shipment.discrepancy && (
+        <p
+          className={"receiving-alert " + (shipment.resolution ? "ok" : "warn")}
+        >
+          <b>
+            مغایرت دریافت
+            {shipment.discrepancy.kind
+              ? " (" + discrepancyLabels[shipment.discrepancy.kind] + ")"
+              : ""}
+          </b>{" "}
+          {shipment.discrepancy.reason}
+          {shipment.resolution && " · " + shipment.resolution.reason}
         </p>
-        <p>
-          شمارهٔ بارنامه {shipment.waybillNumber}{" "}
-          {shipment.purchaseOrder && "· سفارش " + shipment.purchaseOrder}
+      )}
+      {(warning || error || detail.error) && !pallet && !placementPallet && (
+        <p className="receiving-alert bad" role="alert">
+          {warning || error || detail.error}
         </p>
-        <p>
-          {shipment.scannedCartons.toLocaleString("fa")} ثبت‌شده ·{" "}
-          {shipment.receivedCartons.toLocaleString("fa")} دریافت‌شده ·{" "}
-          {shipment.expectedCartons.toLocaleString("fa")} طبق بارنامه
+      )}
+      {result && !pallet && (
+        <p className="receiving-alert ok" role="status">
+          {result}
         </p>
-        {shipment.notes && <p>{shipment.notes}</p>}
-        {shipment.waybill && (
-          <>
-            <div className="toolbar">
+      )}
+      <section className="panel">
+        <div className="panel-heading receiving-card-heading">
+          <div>
+            <h2>تصویر بارنامه</h2>
+            <p>سند حمل اسکن‌شده یا عکس آن، برای مراجعه هنگام مغایرت</p>
+          </div>
+        </div>
+        <div className="receiving-card-body">
+          <form
+            className={
+              "shipment-file-picker" + (shipment.waybill ? " has-file" : "")
+            }
+            onChange={(event) => {
+              if (
+                event.target instanceof HTMLInputElement &&
+                event.target.files?.length
+              )
+                event.currentTarget.requestSubmit();
+            }}
+            onSubmit={upload}
+          >
+            <span className="shipment-file-icon" aria-hidden="true">
+              {shipment.waybill ? "▤" : "+"}
+            </span>
+            <span>
+              <strong>
+                {shipment.waybill?.name || "تصویر یا PDF بارنامه"}
+              </strong>
+              <small>
+                {shipment.waybill
+                  ? formatCount.format(shipment.waybill.size / 1024) +
+                    " کیلوبایت"
+                  : "JPG، PNG یا PDF · حداکثر ۱٫۵ مگابایت · عکس‌ها خودکار فشرده می‌شوند"}
+              </small>
+            </span>
+            {shipment.waybill && (
+              <a
+                className="receiving-waybill-view"
+                href={waybillUrl + "?preview=1"}
+                target="_blank"
+                rel="noopener"
+              >
+                مشاهده
+              </a>
+            )}
+            {attach && (
+              <label className="receiving-file-button">
+                {shipment.waybill ? "جایگزینی" : "انتخاب فایل"}
+                <input
+                  name="file"
+                  type="file"
+                  disabled={inactive}
+                  accept="image/jpeg,image/png,application/pdf"
+                  aria-label="انتخاب فایل بارنامه"
+                />
+              </label>
+            )}
+          </form>
+          {shipment.waybill?.uploadedAt && (
+            <p className="receiving-notes">
+              بارگذاری توسط {shipment.waybill.uploadedBy} ·{" "}
+              {dateLabel.format(new Date(shipment.waybill.uploadedAt))}
+            </p>
+          )}
+          {shipment.notes && (
+            <p className="receiving-notes">{shipment.notes}</p>
+          )}
+        </div>
+      </section>
+
+      <div className="receiving-split">
+        <div className="receiving-stack">
+          {!loaded.pallets.length && (
+            <section className="panel receiving-empty">
+              <span aria-hidden="true">▧</span>
+              <strong>هنوز پالتی ثبت نشده</strong>
+            </section>
+          )}
+          {loaded.pallets.map((item, index) => {
+            const cartons = loaded.cartons.filter(
+              (carton) => carton.palletId === item.id,
+            );
+            const received = cartons.some(
+              (carton) => carton.state === "received",
+            );
+            const currentLocations = [
+              ...new Set(
+                cartons.flatMap((carton) =>
+                  carton.locationCode ? [carton.locationCode] : [],
+                ),
+              ),
+            ];
+            const locationCode =
+              currentLocations.join("، ") ||
+              (!received
+                ? item.placement?.code
+                : cartons.every((carton) => carton.locationCode === undefined)
+                  ? item.placement?.code
+                  : null);
+            return (
+              <section className="panel receiving-pallet" key={item.id}>
+                <div className="panel-heading receiving-card-heading">
+                  <div className="receiving-cell">
+                    <b>پالت {formatCount.format(index + 1)}</b>
+                    <bdi className="receiving-pallet-code">{item.code}</bdi>
+                    <small>
+                      {item.generated
+                        ? "شناسه توسط سامانه تولید شد"
+                        : "بارکد تأمین‌کننده اسکن شد"}{" "}
+                      · {formatCount.format(cartons.length)} کارتن ·{" "}
+                      {formatCount.format(
+                        cartons.reduce(
+                          (sum, carton) => sum + Number(carton.quantity),
+                          0,
+                        ),
+                      )}{" "}
+                      قطعه · موقعیت: {locationCode || "جانمایی نشده"}
+                    </small>
+                  </div>
+                  <div className="toolbar">
+                    {(received ? canMoveStock : open && transfer) && (
+                      <button
+                        disabled={inactive}
+                        onClick={() => {
+                          setError("");
+                          setPlacementMode("scan");
+                          setPlacementPalletId(item.id);
+                        }}
+                      >
+                        {locationCode ? "جابه‌جایی" : "جانمایی"}
+                      </button>
+                    )}
+                    {scan && (
+                      <button
+                        className="primary"
+                        disabled={inactive || !loaded.skus.length}
+                        onClick={() => {
+                          setError("");
+                          setResult("");
+                          setLot(defaultLot(loaded.skus[0]?.code));
+                          setSelectedPallet(item.id);
+                        }}
+                      >
+                        ＋ افزودن کارتن
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>بارکد کارتن</th>
+                        <th>قطعه</th>
+                        <th>تعداد</th>
+                        <th>بچ / سری ساخت</th>
+                        <th>فاکتور</th>
+                        <th>وضعیت</th>
+                        {edit && <th aria-label="عملیات" />}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cartons.map((carton) => (
+                        <tr key={carton.id}>
+                          <td>
+                            <bdi>{carton.code}</bdi>
+                            {!!carton.boardImeis?.length && (
+                              <small>
+                                {" "}
+                                ·{" "}
+                                {carton.boardImeis.length.toLocaleString(
+                                  "fa-IR",
+                                )}{" "}
+                                IMEI برد
+                              </small>
+                            )}
+                          </td>
+                          <td>
+                            <strong title={carton.skuCode}>
+                              {carton.partName ??
+                                carton.skuName ??
+                                carton.skuCode}
+                            </strong>
+                          </td>
+                          <td>{formatCount.format(Number(carton.quantity))}</td>
+                          <td>
+                            <bdi>{carton.lot || "—"}</bdi>
+                          </td>
+                          <td>
+                            <bdi>{carton.invoice || "—"}</bdi>
+                          </td>
+                          <td>
+                            <span
+                              className={
+                                "receiving-badge " +
+                                (carton.condition === "quarantine"
+                                  ? "discrepancy"
+                                  : carton.state === "received"
+                                    ? "approved"
+                                    : "receiving")
+                              }
+                            >
+                              {carton.condition === "quarantine"
+                                ? "قرنطینه"
+                                : carton.state === "received"
+                                  ? "ثبت در موجودی"
+                                  : "در حال دریافت"}
+                            </span>
+                          </td>
+                          {edit && (
+                            <td>
+                              {carton.state === "scanned" && (
+                                <button
+                                  aria-label="حذف"
+                                  title="حذف کارتن"
+                                  disabled={inactive}
+                                  onClick={() =>
+                                    void perform(
+                                      () =>
+                                        request(
+                                          base + "/cartons/" + carton.id,
+                                          { method: "DELETE" },
+                                        ),
+                                      "کارتن حذف شد.",
+                                    )
+                                  }
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {!cartons.length && (
+                  <p className="receiving-table-empty">
+                    کارتنی روی این پالت ثبت نشده است.
+                  </p>
+                )}
+              </section>
+            );
+          })}
+          {scan && (
+            <section className="panel">
+              <div className="panel-heading receiving-card-heading">
+                <h2>ثبت پالت</h2>
+              </div>
+              <div className="receiving-card-body receiving-stack">
+                <form className="receiving-scan" onSubmit={addPallet}>
+                  <input
+                    name="palletCode"
+                    dir="ltr"
+                    aria-label="بارکد پالت"
+                    placeholder="بارکد پالت (PLT-1405-xxxx)"
+                    required
+                  />
+                  <button className="primary" disabled={inactive}>
+                    ثبت پالت اسکن‌شده
+                  </button>
+                </form>
+                <div>
+                  <button
+                    className="dark"
+                    disabled={inactive}
+                    onClick={() =>
+                      void perform(
+                        () =>
+                          request(base + "/pallets", {
+                            method: "POST",
+                            body: {},
+                          }),
+                        "پالت با شناسه سامانه ایجاد شد.",
+                      )
+                    }
+                  >
+                    ＋ پالت بدون بارکد: تولید شناسه
+                  </button>
+                </div>
+                {loaded.pallets.length > 0 && !loaded.skus.length && (
+                  <p>کد کالای فعالی برای این تأمین‌کننده تعریف نشده است.</p>
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+
+        <aside className="receiving-stack">
+          <section className="panel">
+            <div className="panel-heading receiving-card-heading">
+              <h2>خلاصه دریافت</h2>
+            </div>
+            <div className="receiving-card-body">
+              <dl className="shipment-editor-meta">
+                <dt>تعداد پالت</dt>
+                <dd>{formatCount.format(shipment.palletCount)}</dd>
+                <dt>کارتن ثبت‌شده</dt>
+                <dd>{formatCount.format(shipment.scannedCartons)}</dd>
+                <dt>کارتن طبق بارنامه</dt>
+                <dd>{formatCount.format(shipment.expectedCartons)}</dd>
+                <dt>مجموع قطعات</dt>
+                <dd>{formatCount.format(pieceCount)}</dd>
+              </dl>
+              <div className="receiving-total-list">
+                {[...totals].map(([sku, quantity]) => (
+                  <div key={sku}>
+                    <bdi>{sku}</bdi>
+                    <strong>{formatCount.format(quantity)}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+          {approve &&
+            (shipment.status === "receiving" || pending || retryingReceipt) && (
+              <section className="panel">
+                <div className="panel-heading receiving-card-heading">
+                  <h2>کنترل و تأیید نهایی دریافت</h2>
+                </div>
+                <form
+                  className="receiving-card-body receiving-stack"
+                  onSubmit={receive}
+                >
+                  <p
+                    className={"receiving-alert " + (mismatch ? "warn" : "ok")}
+                  >
+                    {mismatch
+                      ? formatCount.format(Math.abs(mismatch)) +
+                        " کارتن " +
+                        (mismatch < 0 ? "کمتر" : "بیشتر") +
+                        " از بارنامه ثبت شده است."
+                      : "تعداد کارتن‌ها با بارنامه مطابقت دارد."}
+                  </p>
+                  {placementNeeded && (
+                    <p className="receiving-alert warn">
+                      پالت‌های دارای کارتن سالم باید پیش از تأیید جانمایی شوند.
+                    </p>
+                  )}
+                  {showReason && (
+                    <>
+                      <label>
+                        نوع مغایرت
+                        <select
+                          name="kind"
+                          required={needsReason && !retryingReceipt}
+                          disabled={retryingReceipt}
+                        >
+                          <option value="">انتخاب کنید…</option>
+                          {Object.entries(discrepancyLabels).map(
+                            ([key, value]) => (
+                              <option value={key} key={key}>
+                                {value}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      </label>
+                      <label>
+                        شرح مغایرت
+                        <textarea
+                          name="reason"
+                          maxLength={500}
+                          rows={2}
+                          required={needsReason && !retryingReceipt}
+                          disabled={retryingReceipt}
+                        />
+                      </label>
+                    </>
+                  )}
+                  {retryingReceipt && (
+                    <p>
+                      نتیجهٔ دریافت مشخص نیست. تلاش دوباره با همان درخواست انجام
+                      می‌شود.
+                    </p>
+                  )}
+                  <div>
+                    <button
+                      className="primary"
+                      disabled={
+                        busy ||
+                        detail.loading ||
+                        ((!pending || placementNeeded) && !retryingReceipt)
+                      }
+                    >
+                      {retryingReceipt
+                        ? "تلاش دوباره برای دریافت"
+                        : "تأیید نهایی دریافت"}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
+          {approve &&
+            !pending &&
+            !retryingReceipt &&
+            shipment.status === "discrepancy" && (
+              <section className="panel">
+                <div className="panel-heading receiving-card-heading">
+                  <h2>تعیین تکلیف مغایرت</h2>
+                </div>
+                <form
+                  className="receiving-card-body receiving-stack"
+                  onSubmit={resolve}
+                >
+                  <label>
+                    تصمیم
+                    <textarea
+                      name="resolution"
+                      required
+                      maxLength={500}
+                      rows={2}
+                      placeholder="مثلاً: کسری با تأمین‌کننده تسویه شد"
+                    />
+                  </label>
+                  <div>
+                    <button className="dark" disabled={inactive}>
+                      ثبت تعیین تکلیف
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
+        </aside>
+      </div>
+      {pallet && (
+        <FormDialog
+          title={"افزودن کارتن به پالت " + pallet.code}
+          busy={busy}
+          onClose={() => {
+            setSelectedPallet("");
+            setError("");
+            setResult("");
+          }}
+        >
+          <form onSubmit={addCarton}>
+            <div className="shipment-editor-body">
+              <div className="shipment-editor-grid">
+                <label>
+                  بارکد کارتن (اختیاری)
+                  <input
+                    name="cartonCode"
+                    dir="ltr"
+                    placeholder="CTN-1405-xxxx"
+                  />
+                  <small>خالی بماند تا سامانه شناسه بسازد</small>
+                </label>
+                <label>
+                  قطعه (کد کالا)
+                  <select
+                    name="skuId"
+                    required
+                    value={cartonSku || loaded.skus[0]?.id || ""}
+                    onChange={(event) => {
+                      selectCartonSku(event.target.value);
+                      setLot(
+                        defaultLot(
+                          loaded.skus.find(
+                            (sku) => sku.id === event.target.value,
+                          )?.code,
+                        ),
+                      );
+                    }}
+                  >
+                    {loaded.skus.map((sku) => (
+                      <option value={sku.id} key={sku.id}>
+                        {sku.code} · {sku.name}
+                        {sku.specification && " · " + sku.specification}
+                      </option>
+                    ))}
+                  </select>
+                  <small>فقط قطعات {shipment.supplierName}</small>
+                </label>
+                <label>
+                  تعداد قطعه در کارتن
+                  <input
+                    name="quantity"
+                    inputMode="decimal"
+                    defaultValue="20"
+                    required
+                  />
+                </label>
+                <label>
+                  بچ / سری ساخت
+                  <input
+                    name="lot"
+                    dir="ltr"
+                    maxLength={80}
+                    value={lot}
+                    onChange={(event) => setLot(event.target.value)}
+                  />
+                </label>
+                <label>
+                  شماره فاکتور
+                  <input name="invoice" dir="ltr" maxLength={80} />
+                </label>
+                <label>
+                  وضعیت کارتن
+                  <select name="condition">
+                    <option value="accepted">سالم</option>
+                    <option value="quarantine">قرنطینه</option>
+                  </select>
+                </label>
+              </div>
+              {loaded.skus.find(
+                (sku) => sku.id === (cartonSku || loaded.skus[0]?.id),
+              )?.trackBoardImei && (
+                <label>
+                  IMEI روی برد
+                  <textarea
+                    name="boardImeis"
+                    dir="ltr"
+                    rows={4}
+                    maxLength={24000}
+                    placeholder="هر برد یک IMEI در یک خط"
+                  />
+                  <small>
+                    برای ثبت سریال‌دار، به تعداد بردهای کارتن اسکن کنید.
+                  </small>
+                </label>
+              )}
+              {error && (
+                <p role="alert" className="receiving-alert bad">
+                  {error}
+                </p>
+              )}
+              {result && (
+                <p role="status" className="receiving-alert ok">
+                  {result}
+                </p>
+              )}
+            </div>
+            <footer className="toolbar shipment-editor-footer">
               <button
                 type="button"
-                aria-expanded={showWaybill}
-                onClick={() => setShowWaybill((current) => !current)}
+                disabled={busy}
+                onClick={() => {
+                  setSelectedPallet("");
+                  setError("");
+                  setResult("");
+                }}
               >
-                تصویر بارنامه
+                بستن
               </button>
-              <a href={waybillUrl} download>
-                دریافت {shipment.waybill.name}
-              </a>
-            </div>
-            {showWaybill && (
-              <figure className="waybill-preview">
-                {shipment.waybill.contentType === "application/pdf" ? (
-                  <object
-                    data={waybillUrl + "?preview=1"}
-                    type="application/pdf"
-                    aria-label="پیش‌نمایش بارنامه"
-                  >
-                    <a href={waybillUrl} download>
-                      دریافت فایل بارنامه
-                    </a>
-                  </object>
-                ) : (
-                  <img src={waybillUrl + "?preview=1"} alt="تصویر بارنامه" />
-                )}
-              </figure>
-            )}
-          </>
-        )}
-        {attach && (
-          <form className="toolbar" onSubmit={upload}>
-            <label>
-              فایل بارنامه
-              <input
-                name="file"
-                type="file"
-                accept="image/jpeg,image/png,application/pdf"
-                required
-              />
-            </label>
-            <button disabled={inactive}>بارگذاری بارنامه</button>
-          </form>
-        )}
-      </section>
-      {(warning || error || detail.error) && (
-        <p role="alert">{warning || error || detail.error}</p>
-      )}
-      {result && <p role="status">{result}</p>}
-
-      {scan && (
-        <section className="panel panel-pad shipment-section">
-          <h2>ثبت پالت و اسکن کارتن</h2>
-          <form className="toolbar" onSubmit={addPallet}>
-            <label>
-              بارکد پالت
-              <input
-                name="palletCode"
-                dir="ltr"
-                placeholder="PLT-1405-00001"
-                required
-              />
-            </label>
-            <button disabled={inactive}>ثبت پالت</button>
-          </form>
-          {loaded.pallets.length > 0 && (
-            <form className="toolbar shipment-section" onSubmit={addCarton}>
-              <label>
-                پالت
-                <select
-                  value={pallet}
-                  onChange={(event) => setSelectedPallet(event.target.value)}
-                >
-                  {loaded.pallets.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.code}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                بچ تأمین‌کننده <input name="lot" maxLength={80} />
-              </label>
-              <label>
-                شماره فاکتور <input name="invoice" dir="ltr" maxLength={80} />
-              </label>
-              <label>
-                کد کالا
-                <select name="skuId" required defaultValue="">
-                  <option value="">انتخاب قطعه</option>
-                  {loaded.skus.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.code} · {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                تعداد قطعه
-                <input
-                  name="quantity"
-                  inputMode="decimal"
-                  dir="ltr"
-                  defaultValue="1"
-                  required
-                />
-              </label>
-              <label>
-                وضعیت کارتن
-                <select name="condition">
-                  <option value="accepted">سالم</option>
-                  <option value="quarantine">قرنطینه</option>
-                </select>
-              </label>
-              <label>
-                بارکد کارتن
-                <input
-                  name="cartonCode"
-                  dir="ltr"
-                  placeholder="CTN-1405-00001"
-                  required
-                />
-              </label>
               <button
                 className="primary"
                 disabled={inactive || !loaded.skus.length}
               >
                 ثبت کارتن
               </button>
-            </form>
-          )}
-          {loaded.pallets.length > 0 && !loaded.skus.length && (
-            <p>کد کالای فعالی برای این تأمین‌کننده تعریف نشده است.</p>
-          )}
-        </section>
+            </footer>
+          </form>
+        </FormDialog>
       )}
-
-      {loaded.pallets.map((item) => (
-        <section className="panel shipment-section" key={item.id}>
-          <div className="toolbar panel-pad">
-            <h2>
-              پالت <bdi>{item.code}</bdi>
-            </h2>
-            {print && (
-              <button
-                onClick={() =>
-                  setLabel({ code: item.code, title: "برچسب پالت" })
-                }
-              >
-                بارکد پالت
-              </button>
-            )}
-          </div>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>بارکد کارتن</th>
-                  <th>کد کالا</th>
-                  <th>تعداد</th>
-                  <th>فاکتور</th>
-                  <th>وضعیت</th>
-                  {(edit || print) && <th>عملیات</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {loaded.cartons
-                  .filter((carton) => carton.palletId === item.id)
-                  .map((carton) => (
-                    <tr key={carton.id}>
-                      <td>
-                        <bdi>{carton.code}</bdi>
-                      </td>
-                      <td>
-                        {carton.skuCode}
-                        {carton.lot && <small> · بچ {carton.lot}</small>}
-                      </td>
-                      <td>{carton.quantity}</td>
-                      <td>
-                        <bdi>{carton.invoice || "—"}</bdi>
-                      </td>
-                      <td>
-                        {carton.condition === "quarantine" ? "قرنطینه" : "سالم"}{" "}
-                        ·{" "}
-                        {carton.state === "received"
-                          ? "دریافت‌شده"
-                          : "اسکن‌شده"}
-                      </td>
-                      {(edit || print) && (
-                        <td>
-                          {print && (
-                            <button
-                              onClick={() =>
-                                setLabel({
-                                  code: carton.code,
-                                  title: "برچسب کارتن",
-                                })
-                              }
-                            >
-                              بارکد کارتن
-                            </button>
-                          )}
-                          {edit && carton.state === "scanned" && (
-                            <button
-                              disabled={inactive}
-                              onClick={() => {
-                                void perform(
-                                  () =>
-                                    request(base + "/cartons/" + carton.id, {
-                                      method: "DELETE",
-                                    }),
-                                  "کارتن از دریافت خارج شد.",
-                                );
-                              }}
-                            >
-                              حذف کارتن
-                            </button>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ))}
-
-      {(approve || shipment.discrepancy || loaded.receipts.length > 0) && (
-        <section className="panel panel-pad shipment-section">
-          <h2>دریافت انبار</h2>
-          {shipment.discrepancy && (
-            <p>شرح مغایرت: {shipment.discrepancy.reason}</p>
-          )}
-          {shipment.resolution && (
-            <p>نتیجهٔ رسیدگی: {shipment.resolution.reason}</p>
-          )}
-          {approve && (pending || retryingReceipt) && (
-            <form className="version-editor" onSubmit={receive}>
-              <label>
-                شرح مغایرت
-                <textarea
-                  name="reason"
-                  maxLength={500}
-                  rows={2}
-                  required={needsReason && !retryingReceipt}
-                  disabled={retryingReceipt}
-                />
-              </label>
-              {retryingReceipt && (
-                <p>
-                  نتیجهٔ دریافت مشخص نیست. تلاش دوباره با همان درخواست انجام
-                  می‌شود.
-                </p>
-              )}
-              <div>
-                <button className="primary" disabled={busy || detail.loading}>
-                  {retryingReceipt ? "تلاش دوباره برای دریافت" : "تأیید دریافت"}
+      {placementPallet && (
+        <FormDialog
+          title={"جانمایی پالت " + placementPallet.code}
+          className={
+            placementMode === "manual" ? "receiving-placement-wide" : ""
+          }
+          busy={busy}
+          onClose={() => {
+            setPlacementPalletId("");
+            setError("");
+          }}
+        >
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              const code = String(data.get("code") ?? "")
+                .trim()
+                .toUpperCase();
+              const locationId = data.get("locationId");
+              const alreadyReceived = loaded.cartons.some(
+                (carton) =>
+                  carton.palletId === placementPallet.id &&
+                  carton.state === "received",
+              );
+              void perform(
+                async () => {
+                  if (!alreadyReceived)
+                    return request(
+                      base + "/pallets/" + placementPallet.id + "/placement",
+                      { method: "PUT", body: { locationId, code } },
+                    );
+                  const destination = loaded.locations.find(
+                    (location) =>
+                      location.id === locationId || location.code === code,
+                  );
+                  if (!destination)
+                    throw new Error("موقعیت فعال در انبار مقصد پیدا نشد.");
+                  /** @type {{data:import("../inventory/api.js").Pallet[]}} */
+                  const stock = await request(
+                    "/inventory/pallets?" +
+                      new URLSearchParams({ q: placementPallet.code }),
+                  );
+                  const selected = stock.data.find(
+                    ({ id }) => id === placementPallet.id,
+                  );
+                  if (!selected)
+                    throw new Error(
+                      "موجودی قابل انتقال برای این پالت پیدا نشد.",
+                    );
+                  return request(
+                    "/inventory/pallets/" + selected.id + "/moves",
+                    {
+                      method: "POST",
+                      body: {
+                        locationId: destination.id,
+                        items: selected.items,
+                      },
+                    },
+                  );
+                },
+                "موقعیت پالت ثبت شد.",
+                () => setPlacementPalletId(""),
+              );
+            }}
+          >
+            <div className="shipment-editor-body">
+              <div className="chips">
+                <button
+                  type="button"
+                  aria-pressed={placementMode === "scan"}
+                  onClick={() => setPlacementMode("scan")}
+                >
+                  اسکن بارکد موقعیت
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={placementMode === "manual"}
+                  onClick={() => setPlacementMode("manual")}
+                >
+                  ثبت دستی
                 </button>
               </div>
-            </form>
-          )}
-          {approve &&
-            !pending &&
-            !retryingReceipt &&
-            shipment.status === "discrepancy" && (
-              <form className="version-editor" onSubmit={resolve}>
+              {placementMode === "scan" ? (
                 <label>
-                  شرح تعیین تکلیف
-                  <textarea
-                    name="resolution"
+                  بارکد موقعیت
+                  <input
+                    name="code"
+                    dir="ltr"
                     required
-                    maxLength={500}
-                    rows={2}
+                    placeholder="بارکد موقعیت (مثلاً A-02-03-2)"
                   />
                 </label>
-                <div>
-                  <button disabled={inactive}>تعیین تکلیف مغایرت</button>
-                </div>
-              </form>
-            )}
-          {loaded.receipts.length > 0 && (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>تاریخ</th>
-                    <th>کارتن دریافت‌شده</th>
-                    <th>قرنطینه</th>
-                    <th>شرح</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {loaded.receipts.map((item) => (
-                    <tr key={item.id}>
-                      <td>{dateLabel.format(new Date(item.at))}</td>
-                      <td>{item.cartonCount.toLocaleString("fa")}</td>
-                      <td>{item.quarantinedCount.toLocaleString("fa")}</td>
-                      <td>{item.reason || "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              ) : (
+                <ShipmentPlacementFields
+                  locations={loaded.locations}
+                  warehouseName={shipment.warehouseName}
+                  selectedId={placementPallet.placement?.locationId}
+                  cartons={loaded.cartons.filter(
+                    (carton) =>
+                      carton.palletId === placementPallet.id &&
+                      carton.condition === "accepted",
+                  )}
+                />
+              )}
+              {error && (
+                <p role="alert" className="receiving-alert bad">
+                  {error}
+                </p>
+              )}
             </div>
-          )}
-        </section>
+            <footer className="toolbar shipment-editor-footer">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPlacementPalletId("");
+                  setError("");
+                }}
+              >
+                انصراف
+              </button>
+              <button
+                className="primary"
+                disabled={inactive || !loaded.locations.length}
+              >
+                ثبت موقعیت
+              </button>
+            </footer>
+          </form>
+        </FormDialog>
       )}
       {label && (
         <BarcodeLabel
           title={label.title}
           code={label.code}
           src={labelUrl(label.code)}
+          logistics={{
+            context: shipment.supplierName + " · " + shipment.waybillNumber,
+            entries: Object.fromEntries([
+              ...loaded.pallets.map((pallet) => [
+                pallet.code,
+                {
+                  kind: "پالت",
+                  description:
+                    formatCount.format(
+                      loaded.cartons.filter(
+                        (carton) => carton.palletId === pallet.id,
+                      ).length,
+                    ) + " کارتن",
+                },
+              ]),
+              ...loaded.cartons.map((carton) => [
+                carton.code,
+                {
+                  kind: "کارتن",
+                  description:
+                    carton.skuCode +
+                    " × " +
+                    formatCount.format(Number(carton.quantity)) +
+                    (carton.lot ? " · " + carton.lot : ""),
+                },
+              ]),
+            ]),
+          }}
           additional={
             label.all
               ? labelCodes
@@ -588,6 +1108,6 @@ export function ShipmentDetailPage({ profile }) {
           onClose={() => setLabel(null)}
         />
       )}
-    </>
+    </div>
   );
 }

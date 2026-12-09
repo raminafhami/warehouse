@@ -5,6 +5,7 @@ import { ApiError } from "../http-error.js";
 import { appendAudit } from "../identity/audit.js";
 import { hasPermission } from "../identity/permissions.js";
 import { objectId, pageInput } from "../identity/validation.js";
+import { amountText, minor } from "../inventory/amounts.js";
 import { publicBalance } from "../inventory/commands.js";
 import {
   balancePipeline,
@@ -93,6 +94,37 @@ export function handoverRouter(identity, authenticate, event) {
   const store = handoverStore(identity.database),
     catalog = catalogStore(identity.database);
   const router = express.Router();
+  /** @param {(string|undefined)[]} ids */
+  async function namesFor(ids) {
+    const eligible = [
+      ...new Set(
+        ids.filter(
+          (id) => typeof id === "string" && /^[a-f0-9]{24}$/i.test(id),
+        ),
+      ),
+    ];
+    if (!eligible.length) return new Map();
+    const users = await identity.users
+      .find(
+        { _id: { $in: eligible.map(objectId) } },
+        { projection: { name: 1 } },
+      )
+      .toArray();
+    return new Map(users.map((row) => [String(row._id), row.name]));
+  }
+  /** @param {{issuerId:string,receiverId?:string}[]} rows */
+  async function deliveryNames(rows) {
+    const names = await namesFor(
+      rows.flatMap((row) => [row.issuerId, row.receiverId]),
+    );
+    return (/** @type {{issuerId:string,receiverId?:string}} */ delivery) => ({
+      issuerName: names.get(delivery.issuerId),
+      receiverName: delivery.receiverId
+        ? names.get(delivery.receiverId)
+        : undefined,
+    });
+  }
+
   router.get("/options", async (request, response) => {
     const actor = await authenticate(request, response);
     permission(actor, "create");
@@ -187,7 +219,42 @@ export function handoverRouter(identity, authenticate, event) {
         event(response, "handover", "request.export"),
         { result: "success" },
       );
-    reply(response, { data: data.map(publicRequest), count });
+    const [names, delivered] = await Promise.all([
+      namesFor(data.map((row) => row.actorId)),
+      data.length
+        ? store.deliveries
+            .aggregate([
+              {
+                $match: {
+                  requestId: { $in: data.map((row) => String(row._id)) },
+                },
+              },
+              {
+                $group: {
+                  _id: "$requestId",
+                  statuses: { $addToSet: "$status" },
+                },
+              },
+            ])
+            .toArray()
+        : [],
+    ]);
+    const fullyReceived = new Set(
+      delivered
+        .filter(
+          (row) => row.statuses.length === 1 && row.statuses[0] === "received",
+        )
+        .map((row) => row._id),
+    );
+    reply(response, {
+      data: data.map((row) => ({
+        ...publicRequest(row),
+        requesterName: names.get(row.actorId),
+        fullyReceived:
+          row.status === "fulfilled" && fullyReceived.has(String(row._id)),
+      })),
+      count,
+    });
   });
   router.get(
     ["/deliveries", "/deliveries/export"],
@@ -222,45 +289,72 @@ export function handoverRouter(identity, authenticate, event) {
       const { skip, size } = pageInput(request.query);
       const paths = ["warehouseScope", "lineScope", "combinedScope"];
       /** @typedef {{requestCode:string,modelName:string,warehouseName:string,lineName:string,delivery:import("./store.js").Delivery}} DeliveryEntry */
-      const [result] = await store.requests
-        .aggregate(
-          /** @type {import("mongodb").Document[]} */ ([
-            { $match: scopeQuery(actor.grant, paths) },
-            { $set: { requestId: { $toString: "$_id" } } },
-            {
-              $lookup: {
-                from: store.deliveries.collectionName,
-                localField: "requestId",
-                foreignField: "requestId",
-                as: "delivery",
+      /** @type {import("mongodb").Document[]} */
+      const pipeline = [
+        { $match: scopeQuery(actor.grant, paths) },
+        { $set: { requestId: { $toString: "$_id" } } },
+        {
+          $lookup: {
+            from: store.deliveries.collectionName,
+            localField: "requestId",
+            foreignField: "requestId",
+            as: "delivery",
+          },
+        },
+        { $unwind: "$delivery" },
+        ...(conditions.length ? [{ $match: { $and: conditions } }] : []),
+      ];
+      const order = { $sort: { "delivery.at": -1, "delivery._id": -1 } };
+      const fields = {
+        $project: {
+          _id: 0,
+          requestCode: "$code",
+          modelName: 1,
+          warehouseName: 1,
+          lineName: 1,
+          delivery: 1,
+        },
+      };
+      const full = exporting && request.query.all === "true";
+      const [result] = full
+        ? []
+        : await store.requests
+            .aggregate([
+              ...pipeline,
+              {
+                $facet: {
+                  data: [order, { $skip: skip }, { $limit: size }, fields],
+                  totals: [{ $count: "count" }],
+                },
               },
-            },
-            { $unwind: "$delivery" },
-            ...(conditions.length ? [{ $match: { $and: conditions } }] : []),
-            {
-              $facet: {
-                data: [
-                  { $sort: { "delivery.at": -1, "delivery._id": -1 } },
-                  { $skip: skip },
-                  { $limit: size },
-                  {
-                    $project: {
-                      _id: 0,
-                      requestCode: "$code",
-                      modelName: 1,
-                      warehouseName: 1,
-                      lineName: 1,
-                      delivery: 1,
-                    },
+            ])
+            .toArray();
+      const data = /** @type {DeliveryEntry[]} */ (
+        full
+          ? await store.requests
+              .aggregate([...pipeline, order, fields])
+              .toArray()
+          : (result?.data ?? [])
+      );
+      const ids = data.map(({ delivery }) => String(delivery._id));
+      const [getNames, totals] = await Promise.all([
+        deliveryNames(data.map(({ delivery }) => delivery)),
+        ids.length
+          ? store.custody
+              .aggregate([
+                { $match: { deliveryId: { $in: ids } } },
+                {
+                  $group: {
+                    _id: "$deliveryId",
+                    quantity: { $sum: "$issued" },
+                    cartons: { $addToSet: "$cartonCode" },
                   },
-                ],
-                totals: [{ $count: "count" }],
-              },
-            },
-          ]),
-        )
-        .toArray();
-      const data = /** @type {DeliveryEntry[]} */ (result.data);
+                },
+              ])
+              .toArray()
+          : [],
+      ]);
+      const byDelivery = new Map(totals.map((row) => [row._id, row]));
       if (exporting)
         await appendAudit(
           identity,
@@ -268,11 +362,17 @@ export function handoverRouter(identity, authenticate, event) {
           { result: "success" },
         );
       reply(response, {
-        data: data.map(({ delivery, ...names }) => ({
-          ...publicDelivery(delivery),
-          ...names,
-        })),
-        count: result.totals[0]?.count ?? 0,
+        data: data.map(({ delivery, ...names }) => {
+          const totals = byDelivery.get(String(delivery._id));
+          return {
+            ...publicDelivery(delivery),
+            ...names,
+            ...getNames(delivery),
+            cartonCodes: totals?.cartons ?? [],
+            totalPieces: amountText(minor(String(totals?.quantity ?? "0"))),
+          };
+        }),
+        count: full ? data.length : (result?.totals[0]?.count ?? 0),
       });
     },
   );
@@ -346,10 +446,35 @@ export function handoverRouter(identity, authenticate, event) {
           ])
           .toArray()
       : [];
+    const [names, getNames, skus] = await Promise.all([
+      namesFor([row.actorId]),
+      deliveryNames(deliveries),
+      catalog.records
+        .find(
+          {
+            _id: { $in: row.needs.map((item) => objectId(item.skuId)) },
+            kind: "skus",
+          },
+          { projection: { name: 1, "data.specification": 1 } },
+        )
+        .toArray(),
+    ]);
+    const skuNames = new Map(skus.map((item) => [String(item._id), item]));
     reply(response, {
-      request: publicRequest(row),
+      request: {
+        ...publicRequest(row),
+        requesterName: names.get(row.actorId),
+        needs: row.needs.map((item) => ({
+          ...item,
+          skuName: skuNames.get(item.skuId)?.name,
+          specification: skuNames.get(item.skuId)?.data.specification,
+        })),
+      },
       reservations,
-      deliveries: deliveries.map(publicDelivery),
+      deliveries: deliveries.map((item) => ({
+        ...publicDelivery(item),
+        ...getNames(item),
+      })),
       custody: custody.map(publicCustody),
       stock: stock.map((value) =>
         publicBalance(

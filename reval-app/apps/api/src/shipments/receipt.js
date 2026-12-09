@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import { Decimal128, ObjectId } from "mongodb";
+import {
+  activeReference,
+  checkLocationCompatibility,
+} from "../catalog/records.js";
 import { fields, text, versionInput } from "../identity/validation.js";
 import {
   assertOpen,
@@ -20,6 +24,7 @@ const fingerprint = (value) => createHash("sha256").update(value).digest("hex");
 /**
  * @param {Store} store @param {Shipment} shipment @param {unknown} input
  * @param {string | undefined} key @param {string} actorId @param {Session} session
+ * @param {ReturnType<typeof import("../catalog/store.js").catalogStore>} catalog
  */
 export async function receiveShipment(
   store,
@@ -28,17 +33,33 @@ export async function receiveShipment(
   key,
   actorId,
   session,
+  catalog,
 ) {
   if (!key || !/^[a-zA-Z0-9_-]{1,128}$/.test(key))
     throw violation("کلید تکرارناپذیری دریافت معتبر نیست.");
   const body = fields(input);
   const version = versionInput(body.version);
   const reason = text(body.reason, 500, true);
+  const kind = text(body.kind, 12, true);
+  if (
+    kind &&
+    kind !== "short" &&
+    kind !== "over" &&
+    kind !== "damaged" &&
+    kind !== "type"
+  )
+    throw violation("نوع مغایرت معتبر نیست.");
   const shipmentId = String(shipment._id);
   const commandId = fingerprint(
     JSON.stringify([actorId, "shipment.receive", key]),
   );
-  const hash = fingerprint(JSON.stringify([shipmentId, version, reason]));
+  const hash = fingerprint(
+    JSON.stringify(
+      kind
+        ? [shipmentId, version, reason, kind]
+        : [shipmentId, version, reason],
+    ),
+  );
   const previous = await store.commands.findOne(
     { _id: commandId },
     { session },
@@ -88,7 +109,15 @@ export async function receiveShipment(
       receivedCartons: totalReceived,
       quarantinedCartons,
       ...(needsReview
-        ? { discrepancy: { reason, countDifference, quarantinedCartons, at } }
+        ? {
+            discrepancy: {
+              reason,
+              countDifference,
+              quarantinedCartons,
+              at,
+              ...(kind ? { kind } : {}),
+            },
+          }
         : {}),
     },
     ...(needsReview ? {} : { $unset: { discrepancy: "" } }),
@@ -98,10 +127,40 @@ export async function receiveShipment(
   const balances = [];
   /** @type {Ledger[]} */
   const ledger = [];
+  const placements = new Map(
+    pallets.map((pallet) => [String(pallet._id), pallet.placement]),
+  );
   for (const carton of pending) {
     const cartonId = String(carton._id);
+    const placement =
+      carton.condition === "accepted"
+        ? placements.get(carton.palletId)
+        : undefined;
+    const location = placement
+      ? await activeReference(
+          catalog,
+          "locations",
+          placement.locationId,
+          session,
+        )
+      : undefined;
+    if (location) {
+      if (location.parentId !== shipment.warehouseId)
+        throw violation("موقعیت پالت دیگر در انبار مقصد نیست.");
+      const sku = await activeReference(catalog, "skus", carton.skuId, session);
+      checkLocationCompatibility(location, {
+        partTypeId: String(sku.data.partTypeId),
+      });
+    }
+    const target = location
+      ? { locationId: String(location._id), locationCode: location.code }
+      : {};
     const account =
-      carton.condition === "quarantine" ? "quarantine" : "receiving";
+      carton.condition === "quarantine"
+        ? "quarantine"
+        : location
+          ? "storage"
+          : "receiving";
     const common = {
       skuId: carton.skuId,
       cartonId,
@@ -112,6 +171,7 @@ export async function receiveShipment(
     balances.push({
       _id: cartonId + ":" + account,
       ...common,
+      ...target,
       shipmentId,
       palletId: carton.palletId,
       account,
@@ -125,6 +185,12 @@ export async function receiveShipment(
       documentId,
       from: "external",
       to: account,
+      ...(location
+        ? {
+            toLocationId: target.locationId,
+            toLocationCode: target.locationCode,
+          }
+        : {}),
       actorId,
       at,
     });

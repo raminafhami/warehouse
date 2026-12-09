@@ -1,4 +1,10 @@
 const shapes = {
+  printer: <path d="M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7zM16 11h1" />,
+  scan: <path d="M4 8V4h4m8 0h4v4m0 8v4h-4m-8 0H4v-4m4-8v8m4-8v8m4-8v8" />,
+  edit: <path d="m14 4 6 6M4 20l5-1 12-12a2.1 2.1 0 0 0-3-3L6 16z" />,
+  pdf: (
+    <path d="M6 2h9l5 5v15H6zM14 2v6h6M9 15h1.5a1.5 1.5 0 0 0 0-3H9v5M14 12v5M14 12h2M14 14.5h1.5" />
+  ),
   dashboard: (
     <>
       <rect x="3" y="3" width="7" height="9" rx="1.5" />

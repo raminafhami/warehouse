@@ -32,6 +32,13 @@ import {
   retirePair,
 } from "./orders.js";
 import { imeiStore, publicRow } from "./store.js";
+import {
+  completionCounts,
+  hamtaStates,
+  overview,
+  poolDetails,
+  poolFilters,
+} from "./reads.js";
 
 /** @typedef {Awaited<ReturnType<typeof import("../identity/sessions.js").identify>>} Actor */
 /** @typedef {ReturnType<typeof import("../identity/store.js").identityStore>} Identity */
@@ -60,13 +67,24 @@ async function load(collection, id, session) {
   return row;
 }
 
-/** @template {{_id:import("mongodb").ObjectId}} T @param {import("mongodb").Collection<T>} collection @param {import("mongodb").Filter<T>} filter @param {Request["query"]} query */
-async function list(collection, filter, query) {
+/** @template {{_id:import("mongodb").ObjectId}} T @param {import("mongodb").Collection<T>} collection @param {import("mongodb").Filter<T>} filter @param {Request["query"]} query @param {boolean} [full] */
+async function list(collection, filter, query, full = false) {
   const { skip, size } = pageInput(query);
   const [rows, count] = await Promise.all([
-    collection.find(filter).sort({ _id: -1 }).skip(skip).limit(size).toArray(),
+    collection
+      .find(filter)
+      .sort({ _id: -1 })
+      .skip(full ? 0 : skip)
+      .limit(full ? 5000 : size)
+      .toArray(),
     collection.countDocuments(filter),
   ]);
+  if (full && count > 5000)
+    throw new ApiError(
+      422,
+      "REPORT_TOO_LARGE",
+      "برای گزارش PDF، نتیجه را به حداکثر ۵۰۰۰ ردیف محدود کنید.",
+    );
   return { data: rows.map(publicRow), count };
 }
 
@@ -121,6 +139,12 @@ export function imeiRouter(identity, authenticate, event, demo) {
     });
   });
 
+  router.get("/overview", async (request, response) => {
+    const actor = await authenticate(request, response);
+    hasAction(actor, "imei:view");
+    reply(response, await overview(store, scopeQuery(actor.grant)));
+  });
+
   router.get(
     [
       "/pool",
@@ -135,6 +159,7 @@ export function imeiRouter(identity, authenticate, event, demo) {
       hasAction(actor, "imei:view");
       const exporting = request.path.endsWith("/export");
       if (exporting) hasAction(actor, "imei:pdf");
+      const full = exporting && request.query.all === "true";
       const kind = request.path.split("/")[1];
       const scope = scopeQuery(actor.grant);
       const { q } = request.query;
@@ -149,7 +174,7 @@ export function imeiRouter(identity, authenticate, event, demo) {
         : undefined;
       let result;
       if (kind === "orders") {
-        result = await list(
+        const orders = await list(
           store.orders,
           {
             $and: [
@@ -166,22 +191,28 @@ export function imeiRouter(identity, authenticate, event, demo) {
             ],
           },
           request.query,
+          full,
         );
+        const completed = await completionCounts(
+          store,
+          orders.data.map(({ id }) => id),
+        );
+        result = {
+          ...orders,
+          data: orders.data.map((order) => ({
+            ...order,
+            completed: completed.get(order.id) ?? 0,
+          })),
+        };
       } else if (kind === "hamta") {
-        const states = /** @type {const} */ ([
-          "pending",
-          "submitted",
-          "activated",
-          "error",
-        ]);
-        const selected = states.find((value) => value === status);
+        const selected = hamtaStates.find((value) => value === status);
         if (status && !selected) throw badInput();
         const units = await list(
           store.units,
           {
             $and: [
               scope,
-              { hamtaStatus: selected ?? { $in: states } },
+              { hamtaStatus: selected ?? { $in: hamtaStates.slice() } },
               search
                 ? {
                     $or: [
@@ -195,6 +226,7 @@ export function imeiRouter(identity, authenticate, event, demo) {
             ],
           },
           request.query,
+          full,
         );
         result = {
           ...units,
@@ -204,23 +236,22 @@ export function imeiRouter(identity, authenticate, event, demo) {
           })),
         };
       } else {
-        const pairStates = /** @type {const} */ (["free", "allocated", "void"]);
-        const hamtaStates = /** @type {const} */ ([
-          "pending",
-          "submitted",
-          "activated",
-          "error",
-        ]);
-        const selected = pairStates.find((value) => value === status);
-        const hamta = hamtaStates.find((value) => value === status);
-        if (status && !selected && !hamta) throw badInput();
-        const state = selected
-          ? { status: selected }
-          : hamta === "error"
-            ? { $or: [{ hamtaStatus: hamta }, { hasError: true }] }
-            : hamta
-              ? { hamtaStatus: hamta }
-              : {};
+        if (
+          status &&
+          (typeof status !== "string" || !Object.hasOwn(poolFilters, status))
+        )
+          throw badInput();
+        /** @type {import("mongodb").Filter<import("./store.js").Pair>} */
+        const state =
+          typeof status !== "string"
+            ? {}
+            : request.query.statusMode === "display"
+              ? poolFilters[status]
+              : status === "allocated"
+                ? { status }
+                : status === "error"
+                  ? { $or: [{ hamtaStatus: "error" }, { hasError: true }] }
+                  : poolFilters[status];
         const verification = request.query.verification;
         if (
           verification &&
@@ -235,9 +266,17 @@ export function imeiRouter(identity, authenticate, event, demo) {
               scope,
               state,
               verification === "confirmed"
-                ? { hamtaStatus: "activated" }
+                ? {
+                    $or: [
+                      { hamtaStatus: "activated" },
+                      { hamtaCodes: { $exists: true } },
+                    ],
+                  }
                 : verification === "unconfirmed"
-                  ? { hamtaStatus: { $ne: "activated" } }
+                  ? {
+                      hamtaStatus: { $ne: "activated" },
+                      hamtaCodes: { $exists: false },
+                    }
                   : {},
               search
                 ? { $or: [{ numbers: search }, { modelName: search }] }
@@ -245,44 +284,21 @@ export function imeiRouter(identity, authenticate, event, demo) {
             ],
           },
           request.query,
+          full,
         );
-        const unitIds = pairs.data.flatMap((pair) =>
-          pair.unitId ? [objectId(pair.unitId)] : [],
+        const details = await poolDetails(
+          store,
+          identity.users,
+          scope,
+          pairs.data,
         );
-        const units = unitIds.length
-          ? await store.units
-              .find(
-                { $and: [scope, { _id: { $in: unitIds } }] },
-                {
-                  projection: {
-                    code: 1,
-                    pairId: 1,
-                    hamtaAt: 1,
-                    qcPassedAt: 1,
-                    printedAt: 1,
-                    at: 1,
-                  },
-                },
-              )
-              .toArray()
-          : [];
-        const byPair = new Map(units.map((unit) => [unit.pairId, unit]));
         result = {
           ...pairs,
-          data: pairs.data.map((pair) => {
-            const unit = byPair.get(pair.id);
-            return {
-              ...pair,
-              unitCode: unit?.code ?? null,
-              unitId: unit ? String(unit._id) : null,
-              latestMilestoneAt:
-                unit?.hamtaAt ??
-                unit?.qcPassedAt ??
-                unit?.printedAt ??
-                unit?.at ??
-                pair.at,
-            };
-          }),
+          data: pairs.data.map(({ hamtaCodes, ...pair }, index) => ({
+            ...pair,
+            ...details[index],
+            hamtaImeis: Object.keys(hamtaCodes ?? {}),
+          })),
         };
       }
       if (exporting)
@@ -292,6 +308,127 @@ export function imeiRouter(identity, authenticate, event, demo) {
       reply(response, result);
     },
   );
+  router.get("/mismatches", async (request, response) => {
+    const actor = await authenticate(request, response);
+    hasAction(actor, "imei:view");
+    const q = request.query.q ? filterSearch(request.query.q) : null;
+    reply(
+      response,
+      await list(
+        store.mismatches,
+        { ...scopeQuery(actor.grant), ...(q ? { imei: q } : {}) },
+        request.query,
+      ),
+    );
+  });
+  router.get("/incoming-boards", async (request, response) => {
+    const actor = await authenticate(request, response);
+    hasAction(actor, "imei:view");
+    const { skip, size } = pageInput(request.query);
+    const q = request.query.q ? filterSearch(request.query.q) : null;
+    const database = store.database.db;
+    if (!database) throw new Error("IMEI database is unavailable.");
+    const [rows] = await database
+      .collection("reval_material_cartons")
+      .aggregate([
+        {
+          $match: {
+            "boardImeis.0": { $exists: true },
+            state: { $ne: "removed" },
+            ...(q ? { boardImeis: q } : {}),
+          },
+        },
+        { $set: { shipmentKey: { $toObjectId: "$shipmentId" } } },
+        {
+          $lookup: {
+            from: "reval_shipments",
+            localField: "shipmentKey",
+            foreignField: "_id",
+            as: "shipment",
+          },
+        },
+        { $unwind: "$shipment" },
+        { $match: scopeQuery(actor.grant, ["shipment.scope"]) },
+        { $unwind: "$boardImeis" },
+        ...(q ? [{ $match: { boardImeis: q } }] : []),
+        {
+          $lookup: {
+            from: store.pairs.collectionName,
+            localField: "boardImeis",
+            foreignField: "numbers",
+            as: "bank",
+          },
+        },
+        { $set: { bank: { $first: "$bank" } } },
+        {
+          $set: {
+            matched: {
+              $in: [
+                "$boardImeis",
+                {
+                  $map: {
+                    input: {
+                      $objectToArray: { $ifNull: ["$bank.hamtaCodes", {}] },
+                    },
+                    as: "entry",
+                    in: "$$entry.k",
+                  },
+                },
+              ],
+            },
+          },
+        },
+        {
+          $project: {
+            _id: 0,
+            imei: "$boardImeis",
+            cartonCode: "$code",
+            shipmentCode: "$shipment.code",
+            at: 1,
+            skuCode: 1,
+            reason: {
+              $switch: {
+                branches: [
+                  {
+                    case: { $eq: [{ $ifNull: ["$bank.status", ""] }, ""] },
+                    then: "NOT_IN_BANK",
+                  },
+                  {
+                    case: {
+                      $or: [
+                        { $eq: ["$bank.status", "void"] },
+                        { $eq: ["$bank.hasError", true] },
+                      ],
+                    },
+                    then: "BLOCKED_IMEI",
+                  },
+                  { case: "$matched", then: "MATCHED" },
+                ],
+                default: "MISSING_HAMTA",
+              },
+            },
+          },
+        },
+        ...(request.query.status === "mismatch"
+          ? [{ $match: { reason: { $ne: "MATCHED" } } }]
+          : []),
+        {
+          $facet: {
+            data: [
+              { $sort: { at: -1, imei: 1 } },
+              { $skip: skip },
+              { $limit: size },
+            ],
+            count: [{ $count: "value" }],
+          },
+        },
+      ])
+      .toArray();
+    reply(response, {
+      data: rows?.data ?? [],
+      count: rows?.count[0]?.value ?? 0,
+    });
+  });
 
   router.get("/imports", async (request, response) => {
     const actor = await authenticate(request, response);

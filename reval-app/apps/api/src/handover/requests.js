@@ -142,10 +142,6 @@ export async function reserveCarton(store, row, input, actorId, session) {
   const need = row.needs.find((need) => need.skuId === balance.skuId);
   if (!need) throw invalid("کد کالا در BOM این درخواست نیست.");
   const catalog = catalogStore(store.database);
-  const amount = commandAmount(
-    body.quantity,
-    await unitFor(catalog, balance, session),
-  );
   const requestId = String(row._id);
   if (
     await store.reservations.findOne(
@@ -162,14 +158,28 @@ export async function reserveCarton(store, row, input, actorId, session) {
     (sum, item) => sum + minor(item.quantity.toString()),
     0n,
   );
-  if (minor(need.issued) + reserved + amount > minor(need.required))
+  const remaining = minor(need.required) - minor(need.issued) - reserved;
+  if (remaining <= 0n)
+    throw conflict("مقدار رزرو از نیاز باقی‌ماندهٔ درخواست بیشتر است.");
+  const available =
+    minor(balance.quantity.toString()) - minor(balance.reserved.toString());
+  const auto = available < remaining ? available : remaining;
+  if (body.quantity === undefined && auto <= 0n)
+    throw conflict("موجودی آزاد برای این کارتن کافی نیست.");
+  const quantity =
+    body.quantity === undefined ? amountText(auto) : body.quantity;
+  const amount = commandAmount(
+    quantity,
+    await unitFor(catalog, balance, session),
+  );
+  if (amount > remaining)
     throw conflict("مقدار رزرو از نیاز باقی‌ماندهٔ درخواست بیشتر است.");
   await updateRequest(store, row, {}, session);
   const result = await reserve(
     store,
     catalog,
     balance,
-    { version: balance.version, quantity: body.quantity },
+    { version: balance.version, quantity },
     actorId,
     session,
     requestId,

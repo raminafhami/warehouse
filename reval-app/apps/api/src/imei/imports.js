@@ -62,6 +62,13 @@ export async function importPairs(store, input, actorId, session) {
     session,
   );
   const slots = Number(model.data.imeiSlots);
+  const mode = body.mode ?? "pair";
+  if (!["pair", "list", "hamta"].some((value) => value === mode))
+    throw new ApiError(
+      400,
+      "INVALID_IMEI_IMPORT",
+      "نوع فهرست IMEI معتبر نیست.",
+    );
   const reportId = new ObjectId();
   const at = new Date();
   /** @type {Import["errors"]} */
@@ -85,7 +92,7 @@ export async function importPairs(store, input, actorId, session) {
     const cells = row.cells;
     const rowNumber = Number(row.row);
     previousRow = rowNumber;
-    if (cells.length !== slots) {
+    if (cells.length !== (mode === "pair" ? slots : 1)) {
       errors.push({ row: rowNumber, code: "SLOTS" });
       continue;
     }
@@ -98,37 +105,96 @@ export async function importPairs(store, input, actorId, session) {
       errors.push({ row: rowNumber, code: "SAME_PAIR" });
       continue;
     }
+    const rawCode =
+      typeof row.hamtaCode === "string"
+        ? latinDigits(row.hamtaCode).trim()
+        : "";
+    if (
+      mode === "hamta" &&
+      !/^[\p{L}\p{N}][\p{L}\p{N}\-_/]{0,63}$/u.test(rawCode)
+    ) {
+      errors.push({ row: rowNumber, code: "HAMTA_CODE" });
+      continue;
+    }
     candidates.push({
       _id: new ObjectId(),
       modelId,
       modelName: model.name,
       numbers,
+      ...(mode === "hamta" ? { hamtaCodes: { [numbers[0]]: rawCode } } : {}),
       importId: String(reportId),
       row: rowNumber,
       status: "free",
       at,
     });
   }
-  const used = new Set();
+  /** @type {Map<string,Pair>} */
+  const used = new Map();
   if (candidates.length) {
     const numbers = [...new Set(candidates.flatMap(({ numbers }) => numbers))];
     const existing = await store.pairs
-      .find(
-        { numbers: { $in: numbers } },
-        { session, projection: { numbers: 1 } },
-      )
+      .find({ numbers: { $in: numbers } }, { session })
       .toArray();
     for (const pair of existing)
-      for (const number of pair.numbers) used.add(number);
+      for (const number of pair.numbers) used.set(number, pair);
   }
-  const accepted = candidates.filter((pair) => {
-    if (pair.numbers.some((number) => used.has(number))) {
-      errors.push({ row: pair.row, code: "DUPLICATE" });
-      return false;
+  /** @type {Pair[]} */
+  const accepted = [];
+  let updated = 0;
+  let existing = 0;
+  const reconciliation = [];
+  for (const pair of candidates) {
+    const number = pair.numbers[0];
+    const saved = pair.numbers.map((value) => used.get(value)).find(Boolean);
+    if (saved) {
+      if (mode === "pair") errors.push({ row: pair.row, code: "DUPLICATE" });
+      else if (saved.modelId !== modelId)
+        errors.push({ row: pair.row, code: "MODEL_MISMATCH" });
+      else if (mode === "list") {
+        existing++;
+        reconciliation.push({
+          row: pair.row,
+          imei: number,
+          status: saved.hamtaCodes?.[number] ? "HAS_HAMTA" : "MISSING_HAMTA",
+        });
+      } else {
+        const code = pair.hamtaCodes?.[number];
+        const previous = saved.hamtaCodes?.[number];
+        if (previous && previous !== code) {
+          errors.push({ row: pair.row, code: "HAMTA_CONFLICT" });
+          reconciliation.push({
+            row: pair.row,
+            imei: number,
+            status: "HAMTA_CONFLICT",
+          });
+        } else if (previous) {
+          existing++;
+          reconciliation.push({
+            row: pair.row,
+            imei: number,
+            status: "SAME_HAMTA",
+          });
+        } else if (code) {
+          saved.hamtaCodes = { ...saved.hamtaCodes, [number]: code };
+          if (!accepted.includes(saved))
+            await store.pairs.updateOne(
+              { _id: saved._id },
+              { $set: { hamtaCodes: saved.hamtaCodes } },
+              { session },
+            );
+          updated++;
+          reconciliation.push({
+            row: pair.row,
+            imei: number,
+            status: "HAMTA_ADDED",
+          });
+        }
+      }
+      continue;
     }
-    for (const number of pair.numbers) used.add(number);
-    return true;
-  });
+    for (const value of pair.numbers) used.set(value, pair);
+    accepted.push(pair);
+  }
   if (accepted.length) await store.pairs.insertMany(accepted, { session });
   const report = {
     _id: reportId,
@@ -136,6 +202,9 @@ export async function importPairs(store, input, actorId, session) {
     modelId,
     modelName: model.name,
     accepted: accepted.length,
+    updated,
+    existing,
+    reconciliation,
     errors: errors.sort((a, b) => a.row - b.row),
     actorId,
     at,

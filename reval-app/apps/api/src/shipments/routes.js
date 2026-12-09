@@ -10,13 +10,14 @@ import {
   scopeKeys,
 } from "../identity/permissions.js";
 import { fields, objectId, pageInput, text } from "../identity/validation.js";
-import { amountText, minor } from "../inventory/amounts.js";
+import { amountText, decimal, minor } from "../inventory/amounts.js";
 import { maxWaybillBytes, parseWaybill, saveWaybill } from "./files.js";
 import {
   absent,
   assertOpen,
   createShipment,
   removeCarton,
+  planPalletPlacement,
   scanCarton,
   scanPallet,
   touchShipment,
@@ -252,34 +253,146 @@ export function shipmentsRouter(identity, authenticate, event) {
     const actor = await authenticate(request, response);
     const shipment = await load(objectId(request.params.id), actor, "view");
     const shipmentId = String(shipment._id);
-    const [pallets, cartons, receipts, skus] = await Promise.all([
-      store.pallets.find({ shipmentId }).sort({ at: 1 }).toArray(),
-      store.cartons
-        .find({ shipmentId, state: { $ne: "removed" } })
-        .sort({ at: 1 })
-        .toArray(),
-      store.receipts.find({ shipmentId }).sort({ at: -1 }).toArray(),
-      hasPermission(actor.grant, "shipments:scan", shipment.scope) &&
-      shipment.status !== "approved"
+    const [pallets, cartons, receipts, skus, locations, balances] =
+      await Promise.all([
+        store.pallets.find({ shipmentId }).sort({ at: 1 }).toArray(),
+        store.cartons
+          .find({ shipmentId, state: { $ne: "removed" } })
+          .sort({ at: 1 })
+          .toArray(),
+        store.receipts.find({ shipmentId }).sort({ at: -1 }).toArray(),
+        hasPermission(actor.grant, "shipments:scan", shipment.scope) &&
+        shipment.status !== "approved"
+          ? catalog.records
+              .find({
+                kind: "skus",
+                active: true,
+                "data.supplierId": shipment.supplierId,
+              })
+              .sort({ code: 1 })
+              .toArray()
+          : [],
+        hasPermission(actor.grant, "inventory:transfer", shipment.scope) ||
+        (hasPermission(actor.grant, "shipments:approve", shipment.scope) &&
+          shipment.status !== "approved")
+          ? catalog.records
+              .find({
+                kind: "locations",
+                parentId: shipment.warehouseId,
+                active: true,
+              })
+              .sort({ code: 1 })
+              .toArray()
+          : [],
+        shipment.receivedCartons &&
+        actor.grant.permissions.includes("inventory:view")
+          ? store.balances
+              .find(
+                { shipmentId },
+                {
+                  projection: {
+                    cartonId: 1,
+                    palletId: 1,
+                    locationCode: 1,
+                    scope: 1,
+                  },
+                },
+              )
+              .toArray()
+          : [],
+      ]);
+    const stockLocations = new Map(
+      balances
+        .filter((balance) =>
+          hasPermission(actor.grant, "inventory:view", balance.scope),
+        )
+        .map((balance) => [balance.cartonId, balance.locationCode ?? null]),
+    );
+    const cartonSkuIds = [...new Set(cartons.map((carton) => carton.skuId))];
+    const [cartonSkus, occupiedLocations] = await Promise.all([
+      cartonSkuIds.length
         ? catalog.records
-            .find({
-              kind: "skus",
-              active: true,
-              "data.supplierId": shipment.supplierId,
-            })
-            .sort({ code: 1 })
+            .find(
+              { kind: "skus", _id: { $in: cartonSkuIds.map(objectId) } },
+              { projection: { name: 1, "data.partTypeId": 1 } },
+            )
             .toArray()
         : [],
+      locations.length
+        ? store.balances.distinct("locationId", {
+            warehouseId: shipment.warehouseId,
+            account: { $in: ["storage", "quarantine"] },
+            locationId: {
+              $in: locations.map((location) => String(location._id)),
+            },
+            quantity: { $gt: decimal(0n) },
+          })
+        : [],
     ]);
+    const cartonSkuById = new Map(
+      cartonSkus.map((sku) => [String(sku._id), sku]),
+    );
+    const typeIds = [
+      ...new Set(
+        [...cartonSkus, ...skus].flatMap((sku) =>
+          typeof sku.data.partTypeId === "string" ? [sku.data.partTypeId] : [],
+        ),
+      ),
+    ];
+    const partTypes = typeIds.length
+      ? await catalog.records
+          .find(
+            { kind: "partTypes", _id: { $in: typeIds.map(objectId) } },
+            { projection: { name: 1, code: 1 } },
+          )
+          .toArray()
+      : [];
+    const partTypeById = new Map(
+      partTypes.map((part) => [String(part._id), part.name]),
+    );
+    const boardTypes = new Set(
+      partTypes
+        .filter((row) => ["BRD", "PCB"].includes(row.code))
+        .map((row) => String(row._id)),
+    );
+    const occupied = new Set(occupiedLocations);
+    const plannedPallets = new Set(
+      cartons
+        .filter((carton) => carton.state === "scanned")
+        .map((carton) => carton.palletId),
+    );
+    for (const pallet of pallets)
+      if (pallet.placement && plannedPallets.has(String(pallet._id)))
+        occupied.add(pallet.placement.locationId);
     reply(response, {
       shipment: publicShipment(shipment),
       pallets: pallets.map(publicPallet),
-      cartons: cartons.map(publicCarton),
+      cartons: cartons.map((carton) => ({
+        ...publicCarton(carton),
+        skuName: cartonSkuById.get(carton.skuId)?.name,
+        partName: partTypeById.get(
+          String(cartonSkuById.get(carton.skuId)?.data.partTypeId),
+        ),
+        partTypeId: cartonSkuById.get(carton.skuId)?.data.partTypeId,
+        locationCode: stockLocations.get(String(carton._id)),
+      })),
       receipts: receipts.map(publicReceipt),
+      locations: locations.map((location) => ({
+        id: String(location._id),
+        code: location.code,
+        name: location.name,
+        occupied: occupied.has(String(location._id)),
+        allowedPartTypeIds: location.data.allowedPartTypeIds,
+        restrictedToModels:
+          Array.isArray(location.data.allowedModelIds) &&
+          location.data.allowedModelIds.length > 0,
+      })),
       skus: skus.map((sku) => ({
         id: String(sku._id),
         code: sku.code,
         name: sku.name,
+        specification: String(sku.data.specification ?? ""),
+        trackBoardImei: boardTypes.has(String(sku.data.partTypeId)),
       })),
     });
   });
@@ -329,6 +442,29 @@ export function shipmentsRouter(identity, authenticate, event) {
     ),
   );
 
+  router.put(
+    "/:id/pallets/:palletId/placement",
+    mutate(
+      "pallet.planPlacement",
+      "view",
+      async (shipment, request, session, actor) => {
+        requirePermission(actor.grant, "inventory:transfer", shipment.scope);
+        return {
+          output: publicPallet(
+            await planPalletPlacement(
+              store,
+              catalog,
+              shipment,
+              objectId(request.params.palletId),
+              request.body,
+              session,
+            ),
+          ),
+        };
+      },
+    ),
+  );
+
   router.post(
     "/:id/cartons",
     mutate(
@@ -372,6 +508,7 @@ export function shipmentsRouter(identity, authenticate, event) {
           request.get("Idempotency-Key"),
           String(actor.user._id),
           session,
+          catalog,
         );
         return { output: result.receipt, replayed: result.replayed };
       },
@@ -408,24 +545,34 @@ export function shipmentsRouter(identity, authenticate, event) {
       next();
     },
     express.raw({ type: () => true, limit: maxWaybillBytes, inflate: false }),
-    mutate("waybill.upload", "create", async (shipment, request, session) => {
-      assertOpen(shipment);
-      const file = parseWaybill(
-        request.body,
-        request.get("Content-Type"),
-        request.get("X-Filename"),
-      );
-      const metadata = await saveWaybill(
-        store,
-        String(shipment._id),
-        file,
-        session,
-      );
-      await touchShipment(store, shipment, session, {
-        $set: { waybill: metadata },
-      });
-      return { output: metadata };
-    }),
+    mutate(
+      "waybill.upload",
+      "create",
+      async (shipment, request, session, actor) => {
+        assertOpen(shipment);
+        const file = parseWaybill(
+          request.body,
+          request.get("Content-Type"),
+          request.get("X-Filename"),
+        );
+        const metadata = await saveWaybill(
+          store,
+          String(shipment._id),
+          file,
+          session,
+        );
+        await touchShipment(store, shipment, session, {
+          $set: {
+            waybill: {
+              ...metadata,
+              uploadedAt: new Date(),
+              uploadedBy: actor.user.name,
+            },
+          },
+        });
+        return { output: metadata };
+      },
+    ),
   );
 
   /** @param {Shipment} shipment @param {string} code */

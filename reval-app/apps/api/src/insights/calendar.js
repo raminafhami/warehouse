@@ -49,3 +49,16 @@ export function dayWindow(days, now = new Date()) {
 export const dayBucket = (field) => ({
   $dateToString: { format: "%Y-%m-%d", date: "$" + field, timezone: zone },
 });
+
+/** @param {number} days @param {Date} [now] */
+export function dayKeys(days, now = new Date()) {
+  const date = new Date(localStamp(now));
+  const last = Date.UTC(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
+  );
+  return Array.from({ length: days }, (_, index) =>
+    new Date(last - (days - index - 1) * 86400000).toISOString().slice(0, 10),
+  );
+}

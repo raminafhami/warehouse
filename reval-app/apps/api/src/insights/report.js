@@ -2,8 +2,16 @@ import { Decimal128 } from "mongodb";
 import { badInput, objectId } from "../identity/validation.js";
 import { filterSearch, scopeQuery } from "../inventory/queries.js";
 import { amountText, minor } from "../inventory/amounts.js";
-import { dayBucket, dayWindow } from "./calendar.js";
+import { dayBucket, dayKeys, dayWindow } from "./calendar.js";
+import { dashboardDetails } from "./dashboardDetails.js";
 import { distributionStatuses, stockMembers } from "../finished/store.js";
+import {
+  dimensions,
+  extraReportIds,
+  extraSource,
+  reportUnit,
+  reportVariants,
+} from "./sources.js";
 
 /** @typedef {ReturnType<typeof import("../assembly/store.js").assemblyStore>} Store */
 /** @typedef {import("../identity/permissions.js").Grant} Grant */
@@ -471,27 +479,74 @@ export const reportIds = [
   "distribution-imei",
   "distribution-history",
   "distribution-status",
+  ...Object.keys(reportVariants),
+  ...extraReportIds,
 ];
-/** @param {Store} store @param {Grant} grant @param {Filters} filter @param {string} kind @param {number} skip @param {number} size */
-export function reportCursor(store, grant, filter, kind, skip, size) {
+/** @param {Store} store @param {Grant} grant @param {Filters} filter @param {string} kind @param {number} skip @param {number} size @param {Record<string,string>} [selection] */
+export function reportCursor(
+  store,
+  grant,
+  filter,
+  kind,
+  skip,
+  size,
+  selection = {},
+) {
   const all = views(store, grant, filter),
-    source = all[/** @type {keyof typeof all} */ (kind)];
-  const columns = Object.entries(source.columns).map(([key, label]) => ({
+    variant = Object.hasOwn(reportVariants, kind)
+      ? reportVariants[kind]
+      : undefined,
+    base = variant?.base ?? kind,
+    source =
+      extraSource(store, grant, filter, kind) ??
+      all[/** @type {keyof typeof all} */ (base)];
+  const dimensionFields =
+    dimensions[kind.startsWith("audit") ? "audit" : base] ?? {};
+  const date = variant?.date === undefined ? source.date : variant.date;
+  const includePhone = ["assembly", "stage", "defects"].includes(base);
+  const mappedColumns = includePhone
+    ? { imei: "IMEI", ...source.columns }
+    : source.columns;
+  const columns = Object.entries(mappedColumns).map(([key, label]) => ({
     key,
     label,
   }));
   /** @type {Doc[]} */
   const pipeline = [...source.pipeline];
-  if (source.date && filter.window)
-    pipeline.push({ $match: { [source.date]: filter.window } });
+  if (variant?.match) pipeline.push({ $match: variant.match });
+  if (date && filter.window)
+    pipeline.push({ $match: { [date]: filter.window } });
+  if (includePhone)
+    pipeline.push(
+      ...reportUnit(store, base === "defects" ? "unitCode" : "unitId"),
+    );
+  if (base === "distribution-history")
+    pipeline.push({ $set: { reportActor: { $last: "$scans.actorId" } } });
+  for (const [key, path] of Object.entries(dimensionFields)) {
+    if (selection[key])
+      pipeline.push({
+        $match: {
+          $expr: {
+            $eq: [
+              { $convert: { input: "$" + path, to: "string", onError: null } },
+              selection[key],
+            ],
+          },
+        },
+      });
+  }
   if (filter.q)
     pipeline.push({
-      $match: { $or: source.search.map((key) => ({ [key]: filter.q })) },
+      $match: {
+        $or: [...source.search, ...(includePhone ? ["unit.numbers"] : [])].map(
+          (key) => ({ [key]: filter.q }),
+        ),
+      },
     });
   const projection = Object.fromEntries(
     columns.map(({ key }, index) => ["f" + index, "$" + key]),
   );
-  const order = source.date ? { [source.date]: -1, _id: -1 } : { _id: -1 };
+  const order = date ? { [date]: -1, _id: -1 } : { _id: -1 };
   const collection = source.collection;
   return {
     columns,
@@ -502,8 +557,82 @@ export function reportCursor(store, grant, filter, kind, skip, size) {
     skip,
     size,
     total: "total" in source ? source.total : null,
-    dated: !!source.date || kind === "distribution-delivered",
+    dated: !!date || kind === "distribution-delivered",
+    dimensionFields,
   };
+}
+
+/** @param {Store} store @param {ReturnType<typeof reportCursor>} report */
+export async function reportOptions(store, report) {
+  const fields = Object.entries(report.dimensionFields);
+  if (!fields.length) return {};
+  const [dimensions] = await report.collection
+    .aggregate([
+      ...report.pipeline,
+      {
+        $facet: Object.fromEntries(
+          fields.map(([key, path]) => [
+            key,
+            [
+              {
+                $group: {
+                  _id: {
+                    $convert: {
+                      input: "$" + path,
+                      to: "string",
+                      onError: null,
+                    },
+                  },
+                },
+              },
+              { $match: { _id: /^[a-f\d]{24}$/i } },
+              { $limit: 1000 },
+            ],
+          ]),
+        ),
+      },
+    ])
+    .toArray();
+  const identifiers = (/** @type {string} */ name) =>
+    (dimensions?.[name] ?? []).map((/** @type {Doc} */ row) =>
+      objectId(row._id),
+    );
+  const [records, users] = await Promise.all([
+    store.catalog.records
+      .find(
+        {
+          _id: {
+            $in: fields
+              .filter(([key]) => key !== "actor")
+              .flatMap(([key]) => identifiers(key)),
+          },
+        },
+        { projection: { name: 1, code: 1 } },
+      )
+      .sort({ name: 1 })
+      .toArray(),
+    store.database.db
+      ?.collection("reval_users")
+      .find({ _id: { $in: identifiers("actor") } }, { projection: { name: 1 } })
+      .sort({ name: 1 })
+      .toArray() ?? [],
+  ]);
+  return Object.fromEntries(
+    fields.map(([key]) => {
+      const ids = new Set(identifiers(key).map(String));
+      const choices = key === "actor" ? users : records;
+      return [
+        key,
+        choices
+          .filter((item) => ids.has(String(item._id)))
+          .map((item) => ({
+            id: String(item._id),
+            name: item.name,
+            ...("code" in item ? { code: item.code } : {}),
+          })),
+      ];
+    }),
+  );
 }
 
 /** @param {ReturnType<typeof reportCursor>} report */
@@ -579,9 +708,32 @@ export async function reportOverview(store, grant, filter) {
     ],
   };
   const storage = reportCursor(store, grant, filter, "balances", 0, 1);
-  const receiving = reportCursor(store, grant, filter, "material", 0, 1);
+  const warehouse = reportCursor(
+    store,
+    grant,
+    { ...filter, lineId: null },
+    "balances",
+    0,
+    1,
+  );
+  const receiving = reportCursor(
+    store,
+    grant,
+    { ...filter, lineId: null },
+    "material",
+    0,
+    1,
+  );
   const defect = reportCursor(store, grant, local, "defects", 0, 1);
-  const [production, balances, defects, suppliers] = await Promise.all([
+  const [
+    production,
+    balances,
+    defects,
+    suppliers,
+    warehouseTypes,
+    lineTypes,
+    defectTypes,
+  ] = await Promise.all([
     store.imei.units
       .aggregate([
         { $match: { $and: [productionScope, { qcPassedAt: local.window }] } },
@@ -624,6 +776,51 @@ export async function reportOverview(store, grant, filter) {
         { $limit: 12 },
       ])
       .toArray(),
+    warehouse.collection
+      .aggregate([
+        ...warehouse.pipeline,
+        {
+          $match: {
+            account: { $in: ["receiving", "storage"] },
+            quantity: { $gt: zero },
+          },
+        },
+        ...byPartType(store, "skuId", "carton.skuCode", "$quantity"),
+      ])
+      .toArray(),
+    store.custody
+      .aggregate([
+        {
+          $match: {
+            $and: [
+              scopeQuery(grant, ["lineScope", "warehouseScope"]),
+              filter.lineId ? { lineId: filter.lineId } : {},
+              filter.q
+                ? { $or: [{ skuCode: filter.q }, { cartonCode: filter.q }] }
+                : {},
+              { line: { $gt: zero } },
+            ],
+          },
+        },
+        ...byPartType(store, "skuId", "skuCode", "$line"),
+      ])
+      .toArray(),
+    defect.collection
+      .aggregate([
+        ...defect.pipeline,
+        { $set: { catalogPart: { $toObjectId: "$partId" } } },
+        {
+          $lookup: {
+            from: store.parts.collectionName,
+            localField: "catalogPart",
+            foreignField: "_id",
+            as: "part",
+          },
+        },
+        { $set: { part: { $first: "$part" } } },
+        ...byPartType(store, "part.skuId", "part.skuCode", 1),
+      ])
+      .toArray(),
   ]);
   /** @param {Doc[]} rows */
   const points = (rows) =>
@@ -639,10 +836,59 @@ export async function reportOverview(store, grant, filter) {
   return {
     production: [...dailyTotals].map(([label, value]) => ({ label, value })),
     productionByLine,
+    days: dayKeys(filter.period === "all" ? 30 : Number(filter.period)),
     balances: points(balances),
+    balanceSeries: [
+      ...points(warehouseTypes).map((point) => ({
+        ...point,
+        group: "انبار مواد اولیه",
+      })),
+      ...points(lineTypes).map((point) => ({
+        ...point,
+        group: "در اختیار خطوط",
+      })),
+    ],
     defects: points(defects),
-    suppliers: points(suppliers),
+    defectTypes: points(defectTypes),
+    suppliers: points(suppliers).slice(0, 8),
   };
+}
+
+/** @param {Store} store @param {string} skuPath @param {string} codePath @param {string|number} value @returns {Doc[]} */
+function byPartType(store, skuPath, codePath, value) {
+  return [
+    { $set: { skuKey: { $toObjectId: "$" + skuPath } } },
+    {
+      $lookup: {
+        from: store.catalog.records.collectionName,
+        localField: "skuKey",
+        foreignField: "_id",
+        as: "sku",
+      },
+    },
+    { $set: { typeKey: { $toObjectId: { $first: "$sku.data.partTypeId" } } } },
+    {
+      $lookup: {
+        from: store.catalog.records.collectionName,
+        localField: "typeKey",
+        foreignField: "_id",
+        as: "partType",
+      },
+    },
+    {
+      $group: {
+        _id: {
+          $ifNull: [
+            { $first: "$partType.name" },
+            { $ifNull: ["$" + codePath, "بدون قطعه مشخص"] },
+          ],
+        },
+        value: { $sum: value },
+      },
+    },
+    { $sort: { value: -1, _id: 1 } },
+    { $limit: 12 },
+  ];
 }
 /** @param {unknown} value */
 export function cell(value) {
@@ -765,6 +1011,7 @@ export async function dashboard(store, grant, filter) {
   };
   const trendDays = filter.period === "all" ? 14 : Number(filter.period);
   const defectDays = filter.period === "all" ? 30 : trendDays;
+  const summaryDays = filter.period === "all" ? 7 : trendDays;
   const trendWindow = filter.window ?? dayWindow(trendDays);
   const defectWindow = filter.window ?? dayWindow(defectDays);
   const [
@@ -781,6 +1028,7 @@ export async function dashboard(store, grant, filter) {
     receivedCartons,
     finishedStock,
     rawStock,
+    details,
   ] = await Promise.all([
     store.imei.units
       .aggregate([
@@ -855,9 +1103,36 @@ export async function dashboard(store, grant, filter) {
             as: "part",
           },
         },
+        { $set: { skuKey: { $toObjectId: { $first: "$part.skuId" } } } },
+        {
+          $lookup: {
+            from: store.catalog.records.collectionName,
+            localField: "skuKey",
+            foreignField: "_id",
+            as: "sku",
+          },
+        },
+        {
+          $set: {
+            typeKey: { $toObjectId: { $first: "$sku.data.partTypeId" } },
+          },
+        },
+        {
+          $lookup: {
+            from: store.catalog.records.collectionName,
+            localField: "typeKey",
+            foreignField: "_id",
+            as: "type",
+          },
+        },
         {
           $group: {
-            _id: { $ifNull: [{ $first: "$part.skuCode" }, "بدون قطعهٔ مشخص"] },
+            _id: {
+              $ifNull: [
+                { $first: "$type.name" },
+                { $ifNull: [{ $first: "$part.skuCode" }, "بدون قطعهٔ مشخص"] },
+              ],
+            },
             count: { $sum: 1 },
           },
         },
@@ -940,7 +1215,7 @@ export async function dashboard(store, grant, filter) {
             "final.status": { $nin: ["passed", "packed", "rework"] },
           },
         },
-        { $count: "value" },
+        { $group: { _id: "$lineName", value: { $sum: 1 } } },
       ])
       .toArray(),
     grant.permissions.includes("finished:view")
@@ -981,7 +1256,7 @@ export async function dashboard(store, grant, filter) {
     grant.permissions.includes("finished:view")
       ? finishedStockCount(store, grant, filter.lineId)
       : [],
-    !filter.lineId && grant.permissions.includes("inventory:view")
+    grant.permissions.includes("inventory:view")
       ? store.balances
           .aggregate([
             {
@@ -994,15 +1269,30 @@ export async function dashboard(store, grant, filter) {
           ])
           .toArray()
       : [],
+    dashboardDetails(
+      store,
+      grant,
+      filter.lineId,
+      filter.window ?? dayWindow(summaryDays),
+    ),
   ]);
   return {
     production,
     quality,
-    stations,
+    stations: grant.permissions.includes("assembly:view")
+      ? details.queues
+      : stations,
     defects,
     work,
     trendDays,
     defectDays,
+    summaryDays,
+    dayKeys: dayKeys(trendDays),
+    details,
+    finalByLine: readyForFinal,
+    ...(filter.lineId && grant.permissions.includes("inventory:view")
+      ? { sharedRawStock: cell(rawStock[0]?.value ?? 0) }
+      : {}),
     ...(grant.permissions.includes("finished:view")
       ? {
           packed: packed[0]?.value ?? 0,
@@ -1019,7 +1309,7 @@ export async function dashboard(store, grant, filter) {
       waitingBaskets,
       openDefects,
       incomingIssues,
-      readyForFinal: readyForFinal[0]?.value ?? 0,
+      readyForFinal: readyForFinal.reduce((sum, row) => sum + row.value, 0),
     },
   };
 }

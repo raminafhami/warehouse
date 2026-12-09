@@ -86,11 +86,159 @@ async function custodyViews(catalog, rows) {
   }));
 }
 
+/** @param {ReturnType<typeof inventoryStore>} store @param {Actor} actor @param {string[]} cartonIds */
+async function cartonFacts(store, actor, cartonIds) {
+  if (!cartonIds.length) return new Map();
+  const [custody, defects] = await Promise.all([
+    store.custody
+      .aggregate([
+        {
+          $match: {
+            ...scopeQuery(actor.grant, ["warehouseScope", "lineScope"]),
+            cartonId: { $in: cartonIds },
+          },
+        },
+        {
+          $group: {
+            _id: "$cartonId",
+            allocated: { $sum: "$consumed" },
+            returned: { $sum: "$returned" },
+          },
+        },
+      ])
+      .toArray(),
+    store.parts
+      .aggregate([
+        {
+          $match: {
+            ...scopeQuery(actor.grant),
+            cartonId: { $in: cartonIds },
+            state: { $in: ["defective", "defect_store", "supplier_return"] },
+          },
+        },
+        { $group: { _id: "$cartonId", quantity: { $sum: "$quantity" } } },
+      ])
+      .toArray(),
+  ]);
+  const custodyById = new Map(custody.map((row) => [row._id, row]));
+  const defectsById = new Map(defects.map((row) => [row._id, row.quantity]));
+  return new Map(
+    cartonIds.map((id) => {
+      const totals = custodyById.get(id);
+      return [
+        id,
+        {
+          allocatedQuantity: amountText(
+            minor(String(totals?.allocated ?? "0")),
+          ),
+          returnedQuantity: amountText(minor(String(totals?.returned ?? "0"))),
+          defectiveQuantity: amountText(
+            minor(String(defectsById.get(id) ?? "0")),
+          ),
+        },
+      ];
+    }),
+  );
+}
+
 /** @param {IdentityStore} identity @param {(request:Request,response:Response)=>Promise<Actor>} authenticate @param {(response:Response,module:string,action:string)=>AuditContext} event */
 export function inventoryRouter(identity, authenticate, event) {
   const store = inventoryStore(identity.database);
   const catalog = catalogStore(identity.database);
   const router = express.Router();
+
+  router.get("/overview", async (request, response) => {
+    const actor = await authenticate(request, response);
+    modulePermission(actor, "view");
+    const grant = actor.grant;
+    const balanceScope = scopeQuery(grant);
+    const ledgerScope = scopeQuery(grant, ["scope", "fromScope"]);
+    const [balances, custody, moves, adjustments] = await Promise.all([
+      store.balances
+        .aggregate([
+          {
+            $match: {
+              ...balanceScope,
+              account: { $in: ["storage", "quarantine"] },
+            },
+          },
+          {
+            $group: {
+              _id: "$account",
+              quantity: { $sum: "$quantity" },
+              cartons: { $sum: 1 },
+            },
+          },
+        ])
+        .toArray(),
+      store.custody
+        .aggregate([
+          { $match: custodyFilter(actor, undefined, undefined, undefined) },
+          {
+            $group: {
+              _id: null,
+              transit: { $sum: "$transit" },
+              line: { $sum: "$line" },
+            },
+          },
+        ])
+        .toArray(),
+      store.ledger.countDocuments(ledgerScope),
+      store.ledger.countDocuments({
+        ...ledgerScope,
+        documentType: "inventory.adjustment",
+      }),
+    ]);
+    const positiveCustody = custody[0];
+    const warehouse = balances.find((row) => row._id === "storage");
+    const quarantine = balances.find((row) => row._id === "quarantine");
+    const qty = (/** @type {unknown} */ value) =>
+      amountText(minor(String(value ?? "0")));
+    const [cartons, pallets] = await Promise.all([
+      store.balances
+        .aggregate([
+          {
+            $match: {
+              ...balanceScope,
+              account: { $in: ["storage", "quarantine"] },
+            },
+          },
+          { $project: { cartonId: 1 } },
+          {
+            $unionWith: {
+              coll: store.custody.collectionName,
+              pipeline: [
+                {
+                  $match: custodyFilter(actor, undefined, undefined, undefined),
+                },
+                { $project: { cartonId: 1 } },
+              ],
+            },
+          },
+          { $group: { _id: "$cartonId" } },
+          { $count: "total" },
+        ])
+        .toArray(),
+      store.balances
+        .aggregate([
+          { $match: { ...balanceScope, palletId: { $type: "string" } } },
+          { $group: { _id: "$palletId" } },
+          { $count: "total" },
+        ])
+        .toArray(),
+    ]);
+    reply(response, {
+      warehouse: qty(warehouse?.quantity),
+      warehouseCartons: warehouse?.cartons ?? 0,
+      quarantine: qty(quarantine?.quantity),
+      transit: qty(positiveCustody?.transit),
+      line: qty(positiveCustody?.line),
+      cartons: cartons[0]?.total ?? 0,
+      pallets: pallets[0]?.total ?? 0,
+      moves,
+      adjustments,
+    });
+  });
 
   router.get("/options", async (request, response) => {
     const actor = await authenticate(request, response);
@@ -115,7 +263,7 @@ export function inventoryRouter(identity, authenticate, event) {
                   $and: [
                     scopeQuery(actor.grant),
                     {
-                      account: "storage",
+                      account: { $in: ["storage", "quarantine"] },
                       locationId: { $in: locationIds },
                       quantity: { $gt: 0 },
                     },
@@ -127,10 +275,20 @@ export function inventoryRouter(identity, authenticate, event) {
                 $group: {
                   _id: "$locationId",
                   cartons: { $sum: 1 },
-                  skuId: { $first: "$skuId" },
+                  skuIds: { $addToSet: "$skuId" },
                 },
               },
-              { $set: { skuKey: { $toObjectId: "$skuId" } } },
+              {
+                $set: {
+                  skuKey: {
+                    $map: {
+                      input: "$skuIds",
+                      as: "id",
+                      in: { $toObjectId: "$$id" },
+                    },
+                  },
+                },
+              },
               {
                 $lookup: {
                   from: catalog.records.collectionName,
@@ -139,15 +297,65 @@ export function inventoryRouter(identity, authenticate, event) {
                   as: "sku",
                 },
               },
-              { $project: { cartons: 1, skuCode: { $first: "$sku.code" } } },
+              {
+                $project: {
+                  cartons: 1,
+                  skuCode: { $first: "$sku.code" },
+                  skuCodes: "$sku.code",
+                },
+              },
             ])
             .toArray()
         : [];
     const locations = new Map(
       placement.map((row) => [
         row._id,
-        { cartons: row.cartons, skuCode: row.skuCode },
+        { cartons: row.cartons, skuCode: row.skuCode, skuCodes: row.skuCodes },
       ]),
+    );
+    if (
+      request.query.map === "true" &&
+      actor.grant.permissions.includes("finished:view")
+    ) {
+      const finished = await finishedCollections(identity.database)
+        .finishedCartons.aggregate([
+          {
+            $match: {
+              ...scopeQuery(actor.grant),
+              status: "placed",
+              locationId: { $in: locationIds },
+            },
+          },
+          { $set: { stock: stockMembers } },
+          { $match: { "stock.0": { $exists: true } } },
+          {
+            $group: {
+              _id: "$locationId",
+              cartons: { $sum: 1 },
+              skuCode: { $first: "$modelName" },
+              skuCodes: { $addToSet: "$modelName" },
+            },
+          },
+        ])
+        .toArray();
+      for (const row of finished)
+        locations.set(row._id, {
+          cartons: row.cartons,
+          skuCode: row.skuCode,
+          skuCodes: row.skuCodes,
+        });
+    }
+    const partTypes =
+      request.query.map === "true"
+        ? await catalog.records
+            .find(
+              { kind: "partTypes", active: true },
+              { projection: { name: 1, code: 1 } },
+            )
+            .toArray()
+        : [];
+    const partNames = new Map(
+      partTypes.map((part) => [String(part._id), part.name]),
     );
     const choices = rows.map((item) => ({
       id: String(item._id),
@@ -157,8 +365,21 @@ export function inventoryRouter(identity, authenticate, event) {
       parentId: item.parentId,
       purpose: item.kind === "warehouses" ? item.data.purpose : undefined,
       placement: locations.get(String(item._id)),
+      allowed: Array.isArray(item.data.allowedPartTypeIds)
+        ? item.data.allowedPartTypeIds
+            .map((id) => partNames.get(String(id)))
+            .filter(Boolean)
+        : undefined,
     }));
-    reply(response, choices);
+    reply(response, [
+      ...choices,
+      ...partTypes.map((part) => ({
+        id: String(part._id),
+        kind: "partTypes",
+        name: part.name,
+        code: part.code,
+      })),
+    ]);
   });
 
   router.get(
@@ -198,29 +419,41 @@ export function inventoryRouter(identity, authenticate, event) {
       if (materials && !account)
         filter.account = { $in: ["receiving", "storage"] };
       if (materials && account === "quarantine") throw badInput();
+      if (cartons && request.query.placed === "true" && !account)
+        filter.account = { $in: ["storage", "quarantine"] };
       const search = request.query.q
         ? filterSearch(request.query.q)
         : undefined;
       const group = request.path.slice(1);
+      const partTypeId = request.query.partTypeId
+        ? idText(request.query.partTypeId)
+        : undefined;
       /** @type {import("mongodb").Document[]} */
       const custody = [
         {
           $match: {
-            ...custodyFilter(actor, filter.warehouseId, search, account),
+            ...custodyFilter(actor, filter.warehouseId, undefined, account),
             ...(filter.locationId ? { _id: { $exists: false } } : {}),
           },
         },
         { $set: { stockSource: "custody" } },
       ];
+      if (cartons) custody.push(...balancePipeline({}, search, true, true));
       /** @type {import("mongodb").Document[]} */
       const base = custodyOnly
         ? custody
-        : balancePipeline(filter, group === "pallets" ? undefined : search);
+        : balancePipeline(
+            filter,
+            group === "pallets" ? undefined : search,
+            false,
+            cartons || !!search,
+          );
       if (cartons && !account && !filter.locationId) {
         base.push({
           $unionWith: { coll: store.custody.collectionName, pipeline: custody },
         });
       }
+      if (partTypeId) base.push({ $match: { partTypeId } });
       const pipeline =
         group === "summary" || group === "pallets"
           ? groupedStock(base, group)
@@ -234,29 +467,39 @@ export function inventoryRouter(identity, authenticate, event) {
       }
       const { skip, size } = pageInput(request.query);
       const source = custodyOnly ? store.custody : store.balances;
-      const [result] = await source
-        .aggregate([
-          ...pipeline,
-          {
-            $facet: {
-              data: [
-                {
-                  $sort:
-                    group === "pallets"
-                      ? { code: 1, _id: 1 }
-                      : group === "summary"
-                        ? { skuCode: 1, _id: 1 }
-                        : { cartonCode: 1, _id: 1 },
+      const sort = /** @type {import("mongodb").Document} */ (
+        group === "pallets"
+          ? { code: 1, _id: 1 }
+          : group === "summary"
+            ? { skuCode: 1, _id: 1 }
+            : { cartonCode: 1, _id: 1 }
+      );
+      const full = exporting && request.query.all === "true";
+      const [result] = full
+        ? []
+        : await source
+            .aggregate([
+              ...pipeline,
+              {
+                $facet: {
+                  data: [{ $sort: sort }, { $skip: skip }, { $limit: size }],
+                  count: [{ $count: "value" }],
                 },
-                { $skip: skip },
-                { $limit: size },
-              ],
-              count: [{ $count: "value" }],
-            },
-          },
-        ])
-        .toArray();
-      const rows = result?.data ?? [];
+              },
+            ])
+            .toArray();
+      const rows = full
+        ? await source.aggregate([...pipeline, { $sort: sort }]).toArray()
+        : (result?.data ?? []);
+      const facts = cartons
+        ? await cartonFacts(store, actor, [
+            ...new Set(
+              rows.map((/** @type {import("mongodb").Document} */ row) =>
+                String(row.cartonId),
+              ),
+            ),
+          ])
+        : new Map();
       const custodyById = new Map(
         (
           await custodyViews(
@@ -273,6 +516,14 @@ export function inventoryRouter(identity, authenticate, event) {
           return {
             ...custodyById.get(String(row._id)),
             stockSource: "custody",
+            ...facts.get(row.cartonId),
+            initialQuantity: row.initialQuantity,
+            skuName: row.skuName,
+            lot: row.lot,
+            palletCode: row.palletCode,
+            supplierName: row.supplierName,
+            shipmentCode: row.shipmentCode,
+            specification: row.specification,
           };
         if (group === "summary") {
           const { _id, ...rest } = row;
@@ -289,7 +540,10 @@ export function inventoryRouter(identity, authenticate, event) {
           const { _id, ...rest } = row;
           return { id: _id, ...rest };
         }
-        return publicBalance(/** @type {Balance} */ (row));
+        return {
+          ...publicBalance(/** @type {Balance} */ (row)),
+          ...facts.get(row.cartonId),
+        };
       });
       if (exporting)
         await appendAudit(
@@ -297,7 +551,10 @@ export function inventoryRouter(identity, authenticate, event) {
           event(response, "inventory", "inventory.export"),
           { result: "success" },
         );
-      reply(response, { data, count: result?.count[0]?.value ?? 0 });
+      reply(response, {
+        data,
+        count: full ? data.length : (result?.count[0]?.value ?? 0),
+      });
     },
   );
 
@@ -333,6 +590,9 @@ export function inventoryRouter(identity, authenticate, event) {
     const q = request.query.q ? filterSearch(request.query.q) : undefined;
     const { skip, size } = pageInput(request.query);
     const defects = kind === "defects";
+    const locationId = request.query.locationId
+      ? idText(request.query.locationId)
+      : undefined;
     const source = defects
       ? store.parts
       : finishedCollections(identity.database).finishedCartons;
@@ -367,6 +627,7 @@ export function inventoryRouter(identity, authenticate, event) {
             $match: {
               $and: [
                 { "members.0": { $exists: true } },
+                locationId ? { locationId } : {},
                 warehouseId ? { "scope.warehouseId": warehouseId } : {},
                 q
                   ? {
@@ -480,10 +741,40 @@ export function inventoryRouter(identity, authenticate, event) {
       )
       .toArray();
     const reversed = new Set(reversals.map((row) => row.reversesId));
+    const [users, cartons] = await Promise.all([
+      identity.users
+        .find(
+          {
+            _id: {
+              $in: [...new Set(data.map((row) => row.actorId))]
+                .filter((id) => /^[a-f0-9]{24}$/i.test(id))
+                .map(objectId),
+            },
+          },
+          { projection: { name: 1 } },
+        )
+        .toArray(),
+      store.cartons
+        .find(
+          {
+            _id: {
+              $in: [...new Set(data.map((row) => row.cartonId))].map(objectId),
+            },
+          },
+          { projection: { code: 1 } },
+        )
+        .toArray(),
+    ]);
+    const userNames = new Map(users.map((row) => [String(row._id), row.name]));
+    const cartonCodes = new Map(
+      cartons.map((row) => [String(row._id), row.code]),
+    );
     reply(response, {
       data: data.map((row) => ({
         ...publicLedger(row),
         reversed: reversed.has(row._id),
+        actorName: userNames.get(row.actorId),
+        cartonCode: cartonCodes.get(row.cartonId),
       })),
       count,
     });

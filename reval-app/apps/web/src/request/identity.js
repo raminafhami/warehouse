@@ -1,8 +1,8 @@
 /** @typedef {{ id: string, username: string, name: string, unit: string, roleId: string, organizationWide: boolean, scopes: Record<string, string>[], active: boolean, mustChangePassword: boolean, version: number }} User */
 /** @typedef {User & {roleName: string, permissions: string[], demo?: boolean}} Profile */
-/** @typedef {{ _id: string, name: string, builtIn: boolean, permissions: string[] }} Role */
-/** @typedef {{roles: Role[], modules: Record<string, string>, actions: Record<string, string>}} Catalogue */
-/** @typedef {{_id: string, actorName?: string, module: string, action: string, entityId?: string, before?: object, after?: object, result: string, reason?: string, at: string}} Audit */
+/** @typedef {{ _id: string, name: string, description?:string, builtIn: boolean, permissions: string[] }} Role */
+/** @typedef {{roles: Role[], modules: Record<string, string>, actions: Record<string, string>, userCounts?:Record<string,number>}} Catalogue */
+/** @typedef {{_id: string, actorName?: string, roleName?:string, module: string, action: string, entityId?: string, before?: object, after?: object, result: string, reason?: string, at: string}} Audit */
 export class RequestError extends Error {
   /** @param {number} status @param {string} message @param {ErrorOptions} [options] */
   constructor(status, message, options) {

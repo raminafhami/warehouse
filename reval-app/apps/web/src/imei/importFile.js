@@ -13,7 +13,7 @@ function cell(value) {
   return normalized.replace(/[\s-]/g, "").slice(0, 16);
 }
 
-/** @param {{row:number,cells:string[]}[]} rows @param {number} [slots] */
+/** @param {{row:number,cells:string[],hamtaCode?:string}[]} rows @param {number} [slots] */
 export function previewImportRows(rows, slots) {
   return rows.map((row) => ({
     ...row,
@@ -56,8 +56,8 @@ function splitDelimitedRow(line) {
   return cells;
 }
 
-/** @param {string} value */
-export function parseTextRows(value) {
+/** @param {string} value @param {string} [mode] */
+export function parseTextRows(value, mode) {
   return mapRows(
     value
       .replace(/^\uFEFF/, "")
@@ -70,11 +70,12 @@ export function parseTextRows(value) {
           ? tokens
           : [line];
       }),
+    mode,
   );
 }
 
-/** @param {File} file */
-export async function readImportFile(file) {
+/** @param {File} file @param {string} [mode] */
+export async function readImportFile(file, mode) {
   if (file.size > 2 * 1024 * 1024)
     throw new Error("اندازهٔ فایل باید حداکثر ۲ مگابایت باشد.");
   if (/\.xlsx$/i.test(file.name)) {
@@ -84,15 +85,16 @@ export async function readImportFile(file) {
       grid.map((row) =>
         row.map((value) => (value == null ? "" : String(value))),
       ),
+      mode,
     );
   }
   if (!/\.(?:csv|txt)$/i.test(file.name))
     throw new Error("فایل XLSX، CSV یا TXT انتخاب کنید.");
-  return parseTextRows(await file.text());
+  return parseTextRows(await file.text(), mode);
 }
 
-/** @param {string[][]} grid */
-function mapRows(grid) {
+/** @param {string[][]} grid @param {string} [mode] */
+function mapRows(grid, mode) {
   const first = grid.findIndex((row) => row.some((value) => value.trim()));
   if (first === -1) return [];
   const header = grid[first].map((value) =>
@@ -104,11 +106,23 @@ function mapRows(grid) {
     (value) => value === "IMEI1" || value === "IMEI",
   );
   const imei2 = header.indexOf("IMEI2");
+  const hamta = header.findIndex((value) =>
+    [
+      "همتا",
+      "کدهمتا",
+      "کدفعالسازی",
+      "HAMTA",
+      "HAMTACODE",
+      "ACTIVATIONCODE",
+    ].includes(value),
+  );
   return grid.flatMap((row, index) => {
     if ((imei1 >= 0 && index === first) || !row.some((value) => value.trim()))
       return [];
-    const entries =
-      imei1 < 0
+    const pairedWithHamta = hamta >= 0 || mode === "hamta";
+    const entries = pairedWithHamta
+      ? [row[imei1 < 0 ? 0 : imei1] ?? ""]
+      : imei1 < 0
         ? row
         : imei2 < 0
           ? [row[imei1] ?? ""]
@@ -116,7 +130,17 @@ function mapRows(grid) {
     const cells = entries.map(cell);
     while (cells.length > 1 && cells.at(-1) === "") cells.pop();
     return [
-      { row: index + 1, cells: cells.length > 2 ? cells.slice(0, 3) : cells },
+      {
+        row: index + 1,
+        cells: cells.length > 2 ? cells.slice(0, 3) : cells,
+        ...(pairedWithHamta
+          ? {
+              hamtaCode: digits(row[hamta < 0 ? 1 : hamta] ?? "")
+                .trim()
+                .replace(/^"([^"]*)"$/, "$1"),
+            }
+          : {}),
+      },
     ];
   });
 }

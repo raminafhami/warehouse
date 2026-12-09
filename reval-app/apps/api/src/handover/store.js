@@ -5,7 +5,7 @@ import { amountText, minor } from "../inventory/amounts.js";
 /** @typedef {import("../identity/permissions.js").Scope} Scope */
 /** @typedef {{skuId:string,skuCode:string,required:string,issued:string}} Need */
 /** @typedef {{_id:Id,code:string,modelId:string,modelName:string,bomVersionId:string,bomRevision:number,warehouseId:string,warehouseName:string,warehouseScope:Scope,lineId:string,lineName:string,lineScope:Scope,combinedScope?:Scope,count:number,needs:Need[],status:"open"|"partial"|"fulfilled"|"cancelled",version:number,actorId:string,at:Date,cancellationReason?:string}} MaterialRequest */
-/** @typedef {{_id:Id,code:string,requestId:string,issuerId:string,receiverId?:string,at:Date,version:number,status:"issued"|"received"|"discrepancy"|"partial"|"returned",reason?:string,updatedAt?:Date}} Delivery */
+/** @typedef {{_id:Id,code:string,requestId:string,issuerId:string,receiverId?:string,receivedAt?:Date,at:Date,version:number,status:"issued"|"received"|"discrepancy"|"partial"|"returned",reason?:string,updatedAt?:Date}} Delivery */
 /** @typedef {{_id:string,hash:string,result:object,at:Date}} Receipt */
 
 /** @param {import("mongoose").Connection} database */

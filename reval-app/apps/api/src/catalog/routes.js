@@ -1,12 +1,13 @@
 import express from "express";
 import bwip from "@bwip-js/node";
 import { appendAudit } from "../identity/audit.js";
+import { assemblyStore } from "../assembly/store.js";
 import {
   hasPermission,
   requirePermission,
   scopeKeys,
 } from "../identity/permissions.js";
-import { objectId, pageInput, text } from "../identity/validation.js";
+import { fields, objectId, pageInput, text } from "../identity/validation.js";
 import { createRecord, lookup, missing, updateRecord } from "./records.js";
 import { catalogStore, publicEntry } from "./store.js";
 import {
@@ -17,6 +18,7 @@ import {
   scopedKinds,
 } from "./validation.js";
 import { publicVersion, publishVersion, versionType } from "./versions.js";
+import { masterOverview, versionUsage, workspaceRows } from "./workspace.js";
 
 /** @typedef {Awaited<ReturnType<typeof import("../identity/sessions.js").identify>>} Actor */
 /** @typedef {ReturnType<typeof import("../identity/store.js").identityStore>} IdentityStore */
@@ -41,6 +43,8 @@ function authorize(actor, action, scope = null) {
 /** @param {Actor} actor */
 function scopeFilter(actor) {
   if (actor.grant.organizationWide) return {};
+  if (!actor.grant.scopes.some((scope) => scopeKeys.some((key) => scope[key])))
+    return { $and: [{ _id: { $exists: false } }] };
   return {
     $or: actor.grant.scopes
       .map((scope) =>
@@ -61,6 +65,7 @@ function scopeFilter(actor) {
  */
 export function catalogRouter(identity, authenticate, event) {
   const store = catalogStore(identity.database);
+  const operational = assemblyStore(identity.database);
   const router = express.Router();
 
   router.get("/kinds", async (request, response) => {
@@ -82,6 +87,57 @@ export function catalogRouter(identity, authenticate, event) {
     reply(response, data.map(publicEntry));
   });
 
+  router.get("/overview", async (request, response) => {
+    const actor = await authenticate(request, response);
+    authorize(actor, "view");
+    reply(response, await masterOverview(operational, actor.grant));
+  });
+
+  router.get("/warehouse-zones", async (request, response) => {
+    const actor = await authenticate(request, response);
+    const warehouse = await lookup(
+      store,
+      "warehouses",
+      idText(request.query.warehouseId),
+    );
+    if (!warehouse) throw missing();
+    authorize(actor, "view", warehouse.scope);
+    const zones = await store.records
+      .aggregate([
+        {
+          $match: {
+            kind: "locations",
+            parentId: String(warehouse._id),
+            ...scopeFilter(actor),
+          },
+        },
+        { $set: { zone: { $arrayElemAt: [{ $split: ["$code", "-"] }, 0] } } },
+        {
+          $group: {
+            _id: "$zone",
+            count: { $sum: 1 },
+            modelGroups: {
+              $addToSet: { $ifNull: ["$data.allowedModelIds", []] },
+            },
+            partGroups: {
+              $addToSet: { $ifNull: ["$data.allowedPartTypeIds", []] },
+            },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ])
+      .toArray();
+    reply(
+      response,
+      zones.map((zone) => ({
+        code: zone._id,
+        count: zone.count,
+        modelIds: [...new Set(zone.modelGroups.flat())],
+        partTypeIds: [...new Set(zone.partGroups.flat())],
+      })),
+    );
+  });
+
   router.get("/versions", async (request, response) => {
     const actor = await authenticate(request, response);
     authorize(actor, "view");
@@ -94,7 +150,7 @@ export function catalogRouter(identity, authenticate, event) {
       if (request.query.lineId) filter.lineId = idText(request.query.lineId);
     }
     const { skip, size } = pageInput(request.query);
-    const [data, count] = await Promise.all([
+    const [data, count, current] = await Promise.all([
       store.versions
         .find(filter)
         .sort({ revision: -1, _id: -1 })
@@ -102,8 +158,27 @@ export function catalogRouter(identity, authenticate, event) {
         .limit(size)
         .toArray(),
       store.versions.countDocuments(filter),
+      request.query.workspace === "true" && type === "bom"
+        ? store.versions.findOne(filter, { sort: { revision: -1, _id: -1 } })
+        : null,
     ]);
-    reply(response, { data: data.map(publicVersion), count });
+    const usage = current
+      ? await versionUsage(
+          operational,
+          actor.grant,
+          data.map((item) => String(item._id)),
+        )
+      : null;
+    reply(response, {
+      data: data.map((item) => ({
+        ...publicVersion(item),
+        ...(usage ? { produced: usage.get(String(item._id)) } : {}),
+      })),
+      count,
+      ...(request.query.workspace === "true"
+        ? { current: current ? publicVersion(current) : null }
+        : {}),
+    });
   });
 
   router.get("/versions/:id", async (request, response) => {
@@ -194,27 +269,65 @@ export function catalogRouter(identity, authenticate, event) {
         text(request.query.q, 100).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
         "i",
       );
-      const search = { $or: [{ code: query }, { name: query }] };
+      const suppliers =
+        kind === "skus"
+          ? await store.records
+              .find(
+                { kind: "suppliers", name: query },
+                { projection: { _id: 1 } },
+              )
+              .toArray()
+          : [];
+      const search = {
+        $or: [
+          { code: query },
+          { name: query },
+          ...(suppliers.length
+            ? [
+                {
+                  "data.supplierId": {
+                    $in: suppliers.map((supplier) => String(supplier._id)),
+                  },
+                },
+              ]
+            : []),
+        ],
+      };
       if (filter.$or) {
         filter.$and = [{ $or: filter.$or }, search];
         delete filter.$or;
       } else filter.$or = search.$or;
     }
     const { skip, size } = pageInput(request.query);
+    const full = exporting && request.query.all === "true";
     const [data, count] = await Promise.all([
       store.records
         .find(filter)
         .sort({ code: 1, _id: 1 })
-        .skip(skip)
-        .limit(size)
+        .skip(full ? 0 : skip)
+        .limit(full ? 5000 : size)
         .toArray(),
       store.records.countDocuments(filter),
     ]);
+    if (full && count > 5000)
+      throw invalid("برای تهیه PDF، فهرست را به حداکثر ۵۰۰۰ ردیف محدود کنید.");
     if (exporting)
       await appendAudit(identity, event(response, "master", "catalog.export"), {
         result: "success",
       });
-    reply(response, { data: data.map(publicEntry), count });
+    const details =
+      request.query.workspace === "true" && data.length
+        ? await workspaceRows(operational, actor.grant, data)
+        : {};
+    reply(response, {
+      data: data.map((entry) => ({
+        ...publicEntry(entry),
+        ...(details[String(entry._id)]
+          ? { workspace: details[String(entry._id)] }
+          : {}),
+      })),
+      count,
+    });
   });
 
   router.get("/:kind/:id/barcode", async (request, response) => {
@@ -258,12 +371,35 @@ export function catalogRouter(identity, authenticate, event) {
     authorize(actor, "create");
     const kind = kindInput(request.params.kind);
     const context = event(response, "master", "catalog.create");
+    const body = fields(request.body);
     const result = await identity.database.transaction(async (session) => {
       const after = publicEntry(
         await createRecord(store, kind, request.body, session, (scope) =>
           authorize(actor, "create", scope),
         ),
       );
+      if (kind === "models" && body.bom !== undefined) {
+        const bom = publicVersion(
+          await publishVersion(
+            store,
+            {
+              type: "bom",
+              modelId: after.id,
+              lines: body.bom,
+              description: "فهرست اولیهٔ مدل",
+            },
+            String(actor.user._id),
+            session,
+            (scope) => authorize(actor, "edit", scope),
+          ),
+        );
+        await appendAudit(
+          identity,
+          { ...context, action: "version.publish" },
+          { result: "success", entityId: bom.id, after: bom },
+          session,
+        );
+      }
       await appendAudit(
         identity,
         context,

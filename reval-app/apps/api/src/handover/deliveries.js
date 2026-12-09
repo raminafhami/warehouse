@@ -307,7 +307,7 @@ export async function receiveDelivery(
   const after = await updateDelivery(
     store,
     delivery,
-    { status, receiverId: actorId, reason },
+    { status, receiverId: actorId, receivedAt: new Date(), reason },
     session,
   );
   const documentId = new ObjectId().toHexString();

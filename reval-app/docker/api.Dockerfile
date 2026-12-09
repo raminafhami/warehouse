@@ -1,4 +1,5 @@
-FROM node:22.23.5-bookworm-slim
+ARG REVAL_BASE_IMAGE_PREFIX=docker.io/library
+FROM ${REVAL_BASE_IMAGE_PREFIX}/node:22.23.5-bookworm-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/

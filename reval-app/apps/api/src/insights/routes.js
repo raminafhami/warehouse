@@ -2,6 +2,8 @@ import express from "express";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { assemblyStore } from "../assembly/store.js";
+import { appendAudit } from "../identity/audit.js";
+import { hasPermission, requirePermission } from "../identity/permissions.js";
 import { ApiError } from "../http-error.js";
 import { badInput, objectId, pageInput } from "../identity/validation.js";
 import { filterSearch } from "../inventory/queries.js";
@@ -13,6 +15,7 @@ import {
   lineOptions,
   reportCursor,
   reportIds,
+  reportOptions,
   reportPage,
   reportOverview,
 } from "./report.js";
@@ -88,10 +91,15 @@ async function* printRows(report) {
   yield '],"count":' + count + "}}";
 }
 
-/** @param {Identity} identity @param {(request:express.Request,response:express.Response)=>Promise<Actor>} authenticate */
-export function insightsRouter(identity, authenticate) {
+/** @param {Identity} identity @param {(request:express.Request,response:express.Response)=>Promise<Actor>} authenticate @param {(response:express.Response,module:string,action:string)=>import("../identity/commands.js").AuditContext} event */
+export function insightsRouter(identity, authenticate, event) {
   const router = express.Router(),
     store = assemblyStore(identity.database);
+  router.get("/dashboard/options", async (req, res) => {
+    const actor = await authenticate(req, res);
+    gate(actor, "dashboard:view");
+    reply(res, await lineOptions(store, actor.grant));
+  });
   router.get("/dashboard", async (req, res) => {
     const actor = await authenticate(req, res);
     gate(actor, "dashboard:view");
@@ -101,6 +109,10 @@ export function insightsRouter(identity, authenticate) {
       lineOptions(store, actor.grant),
       dashboard(store, actor.grant, filter),
     ]);
+    if (req.query.print === "true")
+      await appendAudit(identity, event(res, "dashboard", "dashboard.export"), {
+        result: "success",
+      });
     reply(res, {
       lines,
       ...data,
@@ -113,11 +125,48 @@ export function insightsRouter(identity, authenticate) {
     if (req.query.print === "true") gate(actor, "reports:pdf");
     const kind = req.query.kind ?? "shipments";
     if (typeof kind !== "string" || !reportIds.includes(kind)) throw badInput();
+    const auditReport = kind.startsWith("audit");
+    const printing = req.query.print === "true";
+    const exporting = req.query.export === "csv";
+    if (auditReport) {
+      requirePermission(actor.grant, "audit:view");
+      if (printing || exporting)
+        requirePermission(actor.grant, printing ? "audit:pdf" : "audit:report");
+    }
     const filter = filters(req.query);
+    if (
+      req.query.shared === "true" &&
+      [
+        "shipments",
+        "receipt-issues",
+        "pallets",
+        "material",
+        "balances",
+        "inventory-locations",
+      ].includes(kind)
+    )
+      filter.lineId = null;
+    const selection = Object.fromEntries(
+      ["model", "supplier", "station", "actor"].flatMap((key) =>
+        req.query[key] ? [[key, String(objectId(req.query[key]))]] : [],
+      ),
+    );
     const { skip, size } = pageInput(req.query);
-    const report = reportCursor(store, actor.grant, filter, kind, skip, size);
-    if (req.query.export === "csv") {
+    const report = reportCursor(
+      store,
+      actor.grant,
+      filter,
+      kind,
+      skip,
+      size,
+      selection,
+    );
+    if (exporting) {
       gate(actor, "reports:report");
+      await appendAudit(identity, event(res, "reports", "reports.csv"), {
+        result: "success",
+        entityId: kind,
+      });
       res
         .type("text/csv; charset=utf-8")
         .attachment("reval-" + kind + ".csv")
@@ -125,7 +174,11 @@ export function insightsRouter(identity, authenticate) {
       await pipeline(Readable.from(csv(report)), res);
       return;
     }
-    if (req.query.print === "true") {
+    if (printing) {
+      await appendAudit(identity, event(res, "reports", "reports.pdf"), {
+        result: "success",
+        entityId: kind,
+      });
       res.type("application/json").set("Cache-Control", "private, no-store");
       await pipeline(Readable.from(printRows(report)), res);
       return;
@@ -136,6 +189,7 @@ export function insightsRouter(identity, authenticate) {
       kind === "ledger" &&
       !filter.lineId &&
       !filter.q &&
+      !Object.keys(selection).length &&
       filter.period === "all"
         ? identity.database.transaction(
             (session) => ledgerSnapshot(store, actor.grant, session),
@@ -147,9 +201,45 @@ export function insightsRouter(identity, authenticate) {
       ...data,
       lines,
       snapshot,
-      canPrint: actor.grant.permissions.includes("reports:pdf"),
-      canExport: actor.grant.permissions.includes("reports:report"),
+      canPrint:
+        actor.grant.permissions.includes("reports:pdf") &&
+        (!auditReport || hasPermission(actor.grant, "audit:pdf")),
+      canExport:
+        actor.grant.permissions.includes("reports:report") &&
+        (!auditReport || hasPermission(actor.grant, "audit:report")),
     });
+  });
+  router.get("/reports/options", async (req, res) => {
+    const actor = await authenticate(req, res);
+    gate(actor, "reports:view");
+    const kind = req.query.kind ?? "shipments";
+    if (typeof kind !== "string" || !reportIds.includes(kind)) throw badInput();
+    const canAudit = hasPermission(actor.grant, "audit:view");
+    if (kind.startsWith("audit")) requirePermission(actor.grant, "audit:view");
+    const filter = filters(req.query);
+    if (
+      req.query.shared === "true" &&
+      [
+        "shipments",
+        "receipt-issues",
+        "pallets",
+        "material",
+        "balances",
+        "inventory-locations",
+      ].includes(kind)
+    )
+      filter.lineId = null;
+    const report = reportCursor(store, actor.grant, filter, kind, 0, 1);
+    const [lines, choices] = await Promise.all([
+      lineOptions(store, actor.grant),
+      reportOptions(store, report),
+    ]);
+    reply(res, { lines, choices, canAudit, dated: report.dated });
+  });
+  router.get("/reports/lines", async (req, res) => {
+    const actor = await authenticate(req, res);
+    gate(actor, "reports:view");
+    reply(res, await lineOptions(store, actor.grant));
   });
   router.get("/reports/overview", async (req, res) => {
     const actor = await authenticate(req, res);
@@ -208,13 +298,22 @@ export function insightsRouter(identity, authenticate) {
   router.get("/trace/:kind/:id", async (req, res) => {
     const actor = await authenticate(req, res);
     gate(actor, "trace:view");
-    if (!kinds.includes(req.params.kind)) throw badInput();
+    const printing = req.query.print === "true";
+    if (printing) gate(actor, "trace:pdf");
+    if (!kinds.includes(req.params.kind) && req.params.kind !== "lots")
+      throw badInput();
     const data = await traceDetail(
       store,
       actor.grant,
       req.params.kind,
       req.params.id,
     );
+    if (printing)
+      await appendAudit(identity, event(res, "trace", "trace.pdf"), {
+        result: "success",
+        entityId: req.params.id,
+        after: { kind: req.params.kind },
+      });
     reply(res, data);
   });
   return router;

@@ -361,6 +361,7 @@ export function App() {
               <AssemblyPage
                 key={new URLSearchParams(search).get("line")}
                 receive={canReceiveBasket}
+                profile={profile}
               />
             ) : (
               <Navigate to="/account" replace />
@@ -371,7 +372,7 @@ export function App() {
           path="/assembly/visits/:id"
           element={
             canViewAssembly || canViewStageQc ? (
-              <StationVisitPage key={pathname} />
+              <StationVisitPage key={pathname} canTrace={canTrace} />
             ) : (
               <Navigate to="/account" replace />
             )
@@ -431,7 +432,9 @@ export function App() {
           path="/final-qc"
           element={
             canViewFinal ? (
-              <FinalQualityPage />
+              <FinalQualityPage
+                pdf={profile.permissions.includes("finalQc:pdf")}
+              />
             ) : (
               <Navigate to="/account" replace />
             )
@@ -468,6 +471,7 @@ export function App() {
           element={
             canViewFinished ? (
               <FinishedPage
+                pdf={profile.permissions.includes("finished:pdf")}
                 canCreate={profile.permissions.includes("finished:create")}
               />
             ) : (
@@ -500,7 +504,10 @@ export function App() {
           element={
             canTrace ? (
               <Suspense fallback={<p role="status">در حال بارگذاری رهگیری…</p>}>
-                <TracePage demo={profile.demo} />
+                <TracePage
+                  demo={profile.demo}
+                  pdf={profile.permissions.includes("trace:pdf")}
+                />
               </Suspense>
             ) : (
               <Navigate to="/account" replace />
@@ -512,7 +519,10 @@ export function App() {
           element={
             canTrace ? (
               <Suspense fallback={<p role="status">در حال بارگذاری رهگیری…</p>}>
-                <TraceDetailPage key={pathname} />
+                <TraceDetailPage
+                  key={pathname}
+                  pdf={profile.permissions.includes("trace:pdf")}
+                />
               </Suspense>
             ) : (
               <Navigate to="/account" replace />
@@ -526,7 +536,7 @@ export function App() {
               <Suspense
                 fallback={<p role="status">در حال بارگذاری گزارش‌ها…</p>}
               >
-                <ReportsPage />
+                <ReportsPage profile={profile} />
               </Suspense>
             ) : (
               <Navigate to="/account" replace />

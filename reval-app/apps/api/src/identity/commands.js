@@ -78,7 +78,14 @@ export function transactionCommands(
           await appendAudit(
             identity,
             context,
-            { result: "success", entityId: entry.id, after: entry.audit },
+            {
+              result: "success",
+              entityId: entry.id,
+              after: entry.audit,
+              ...(module === "basket" && entry.scopes.length === 1
+                ? { scope: entry.scopes[0] }
+                : {}),
+            },
             session,
           );
           return { output: entry.output, created: true };

@@ -176,6 +176,7 @@ export async function qualityDetail(store, data, actor) {
 
 export const qualityActions = {
   check: "finalQc:create",
+  "check-all": "finalQc:create",
   reject: "finalQc:reject",
   approve: "finalQc:approve",
   label: "finalQc:create",
@@ -262,6 +263,27 @@ export async function changeQuality(store, data, action, actor, body, session) {
         { _id: new ObjectId(), unitId, round, item, outcome, at, actorId },
         { session },
       );
+    } else if (action === "check-all") {
+      if (results.some((row) => row.outcome === "fail"))
+        throw conflict(
+          "یک تست مردود ثبت شده است. ابتدا نتیجهٔ مردودی را تعیین تکلیف کنید.",
+        );
+      const missing = Object.keys(checks).filter(
+        (item) => !results.some((row) => row.item === item),
+      );
+      if (missing.length)
+        await store.finalChecks.insertMany(
+          missing.map((item) => ({
+            _id: new ObjectId(),
+            unitId,
+            round,
+            item,
+            outcome: "pass",
+            at,
+            actorId,
+          })),
+          { session },
+        );
     } else if (action === "reject") {
       if (!results.some((row) => row.outcome === "fail"))
         throw conflict("ابتدا نتیجهٔ مردود ثبت کنید.");

@@ -6,7 +6,7 @@ import { catalogStore } from "../catalog/store.js";
 /** @typedef {import("mongodb").ObjectId} Id */
 /** @typedef {import("../identity/permissions.js").Scope} Scope */
 /** @typedef {{_id:Id, next:number, reworkRound?:number, visitId?:Id}} Position */
-/** @typedef {{_id:Id, unitId:string, unitCode:string, basketId:string, scope:Scope, modelName:string, lineName:string, stationCode:string, stationName:string, index:number, routeIndex?:number, routingVersionId:string, status:"installing"|"testing"|"transferred", version:number, entryAt:Date, enteredBy:string, enteredName?:string, completedAt?:Date, completedBy?:string, checklist?:boolean[], exitAt?:Date, exitedBy?:string}} Visit */
+/** @typedef {{_id:Id, unitId:string, unitCode:string, imei?:string, basketId:string, scope:Scope, modelName:string, lineName:string, stationCode:string, stationName:string, index:number, routeIndex?:number, routingVersionId:string, status:"installing"|"testing"|"transferred", version:number, entryAt:Date, enteredBy:string, enteredName?:string, completedAt?:Date, completedBy?:string, checklist?:boolean[], exitAt?:Date, exitedBy?:string}} Visit */
 /** @typedef {"pass"|"fail"|"review"} Outcome */
 /** @typedef {{_id:Id, visitId:string, unitId:string, unitCode:string, modelName:string, stationName:string, scope:Scope, routingVersionId:string, testId:string, testCode:string, testName:string, answer:string, outcome:Outcome, attempt:number, revision:number, replacesId?:string, reason?:string, actorId:string, at:Date}} Result */
 

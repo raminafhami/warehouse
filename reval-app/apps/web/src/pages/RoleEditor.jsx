@@ -1,108 +1,239 @@
 import { useState } from "react";
 import { FormDialog } from "../components/FormDialog.jsx";
+import { Icon } from "../components/Icon.jsx";
+import { Pagination } from "../components/Pagination.jsx";
+import { useResource } from "../components/useResource.js";
 import { errorMessage, request } from "../request/identity.js";
 
-/** @param {{ catalogue: import("../request/identity.js").Catalogue, editable: boolean, onSaved: () => void }} props */
-export function RoleEditor({ catalogue, editable, onSaved }) {
-  const [selected, setSelected] = useState(catalogue.roles[0]?._id ?? "");
-  const [creating, setCreating] = useState(false);
-  const role = catalogue.roles.find((item) => item._id === selected);
+/** @typedef {import("../request/identity.js").User} User */
+/** @typedef {import("../request/identity.js").Role} Role */
+/** @typedef {import("../request/identity.js").Catalogue} Catalogue */
+const empty = /** @type {{data:User[],count:number}} */ ({
+  data: [],
+  count: 0,
+});
+const fa = new Intl.NumberFormat("fa-IR");
+/** @type {Record<string,Parameters<typeof Icon>[0]["name"]>} */
+const moduleIcons = {
+  dashboard: "dashboard",
+  trace: "trace",
+  shipments: "shipments",
+  inventory: "inventory",
+  handover: "handover",
+  imei: "imei",
+  basket: "basket",
+  assembly: "assembly",
+  finalQc: "final-qc",
+  stageQc: "stage-qc",
+  defects: "defects",
+  finished: "finished",
+  distribution: "shipments",
+  reports: "pdf",
+  master: "inventory",
+  users: "user",
+  audit: "pdf",
+};
+/** @param {{catalogue:Catalogue,editable:boolean,creating:boolean,onCloseCreate:()=>void,onSaved:()=>void,onPreview:(user:User)=>void,describeScope:(user:User)=>string,revision:number}} props */
+export function RoleEditor({
+  catalogue,
+  editable,
+  creating,
+  onCloseCreate,
+  onSaved,
+  revision,
+  onPreview,
+  describeScope,
+}) {
+  const [selected, setSelected] = useState("superadmin");
+  const [page, setPage] = useState(0);
+  const ordered = [...catalogue.roles].sort(
+    (a, b) => Number(b._id === "superadmin") - Number(a._id === "superadmin"),
+  );
+  const role = ordered.find((item) => item._id === selected) ?? ordered[0];
+  const members = useResource(
+    role
+      ? "/users?" +
+          new URLSearchParams({ roleId: role._id, page: String(page) })
+      : null,
+    empty,
+    revision,
+  );
   return (
-    <section className="panel">
-      <div className="toolbar panel-pad">
-        <label>
-          نقش
-          <select
-            value={selected}
-            onChange={(e) => setSelected(e.target.value)}
-          >
-            {catalogue.roles.map((item) => (
-              <option value={item._id} key={item._id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {editable && (
+    <div className="users-role-layout">
+      <nav className="panel users-role-list" aria-label="نقش‌ها">
+        {ordered.map((item) => (
           <button
             type="button"
-            className="primary"
-            onClick={() => setCreating(true)}
+            key={item._id}
+            aria-pressed={item._id === role?._id}
+            onClick={() => {
+              setSelected(item._id);
+              setPage(0);
+            }}
           >
-            نقش جدید
+            <span className="users-role-icon">
+              <Icon name="user" size={15} />
+            </span>
+            <span>
+              <strong>{item.name}</strong>
+              <small>
+                {fa.format(catalogue.userCounts?.[item._id] ?? 0)} کاربر ·{" "}
+                {fa.format(
+                  item.permissions.filter((permission) =>
+                    permission.endsWith(":view"),
+                  ).length,
+                )}{" "}
+                ماژول
+              </small>
+            </span>
           </button>
+        ))}
+      </nav>
+      <div className="users-stack">
+        {role && (
+          <PermissionForm
+            key={role._id + JSON.stringify(role.permissions)}
+            role={role}
+            catalogue={catalogue}
+            editable={editable && role._id !== "superadmin"}
+            onSaved={onSaved}
+          />
+        )}
+        {role && (
+          <section className="panel users-card">
+            <header>
+              <h2>کاربران این نقش</h2>
+            </header>
+            {members.error && (
+              <p className="users-empty" role="alert">
+                {members.error}
+              </p>
+            )}
+            {members.loading ? (
+              <p className="users-empty" role="status">
+                در حال دریافت کاربران…
+              </p>
+            ) : members.data.count ? (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>نام</th>
+                      <th>نام کاربری</th>
+                      <th>محدودیت</th>
+                      <th aria-label="عملیات" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {members.data.data.map((user) => (
+                      <tr key={user.id}>
+                        <td>{user.name}</td>
+                        <td>
+                          <bdi>{user.username}</bdi>
+                        </td>
+                        <td>{describeScope(user)}</td>
+                        <td>
+                          <button
+                            className="users-button small"
+                            onClick={() => onPreview(user)}
+                          >
+                            مشاهدهٔ دسترسی
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="users-empty">کاربری برای این نقش ثبت نشده است.</p>
+            )}
+            {members.data.count > 12 && (
+              <Pagination
+                page={page}
+                count={members.data.count}
+                onPage={setPage}
+              />
+            )}
+          </section>
         )}
       </div>
-      {role && (
-        <PermissionForm
-          key={JSON.stringify(role ?? null)}
-          role={role}
-          catalogue={catalogue}
-          editable={editable && role?._id !== "superadmin"}
-          onSaved={(id) => {
-            setSelected(id);
-            onSaved();
-          }}
-        />
-      )}
       {editable && creating && (
         <PermissionForm
           catalogue={catalogue}
           editable
-          onClose={() => setCreating(false)}
+          onClose={onCloseCreate}
           onSaved={(id) => {
-            setCreating(false);
             setSelected(id);
+            setPage(0);
+            onCloseCreate();
             onSaved();
           }}
         />
       )}
-    </section>
+    </div>
   );
 }
 
-/** @param {{ role?: import("../request/identity.js").Role, catalogue: import("../request/identity.js").Catalogue, editable: boolean, onSaved: (id: string) => void, onClose?:()=>void }} props */
+/** @param {{role?:Role,catalogue:Catalogue,editable:boolean,onSaved:(id:string)=>void,onClose?:()=>void}} props */
 function PermissionForm({ role, catalogue, editable, onSaved, onClose }) {
   const [permissions, setPermissions] = useState(
     () => new Set(role?.permissions ?? []),
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
+  const changed =
+    !role ||
+    role.permissions.length !== permissions.size ||
+    role.permissions.some((key) => !permissions.has(key));
   /** @param {import("react").FormEvent<HTMLFormElement>} event */
   async function save(event) {
     event.preventDefault();
+    if (!editable || busy || !changed) return;
+    const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
     try {
-      const form = new FormData(event.currentTarget);
-      /** @type {import("../request/identity.js").Role} */
+      /** @type {Role} */
       const saved = await request(role ? "/roles/" + role._id : "/roles", {
         method: role ? "PATCH" : "POST",
         body: {
-          name: form.get("name"),
           permissions: [...permissions],
-          previousPermissions: role?.permissions,
+          ...(role
+            ? { previousPermissions: role.permissions }
+            : { name: form.get("name"), description: form.get("description") }),
         },
       });
       onSaved(saved._id);
-    } catch (error) {
-      setError(errorMessage(error));
+    } catch (issue) {
+      setError(errorMessage(issue));
     } finally {
       setBusy(false);
     }
   }
-
   const form = (
-    <form onSubmit={save}>
+    <form className="users-permission-form" onSubmit={save}>
       {!role && (
-        <label className="panel-pad">
-          نام نقش
-          <input name="name" required />
-        </label>
+        <div className="users-form-grid">
+          <label>
+            نام نقش
+            <input name="name" required maxLength={100} />
+          </label>
+          <label>
+            شرح
+            <input name="description" maxLength={300} />
+          </label>
+        </div>
+      )}
+      {role && !editable && (
+        <p className="users-empty users-muted">
+          {role._id === "superadmin"
+            ? "دسترسی این نقش قابل ویرایش نیست."
+            : "فقط مشاهده"}
+        </p>
       )}
       <div className="table-scroll">
-        <table className="matrix">
+        <table className="users-permission-table">
           <thead>
             <tr>
               <th>ماژول</th>
@@ -112,62 +243,86 @@ function PermissionForm({ role, catalogue, editable, onSaved, onClose }) {
             </tr>
           </thead>
           <tbody>
-            {Object.entries(catalogue.modules).map(([moduleId, moduleName]) => (
-              <tr key={moduleId}>
-                <th scope="row">{moduleName}</th>
-                {Object.entries(catalogue.actions).map(
-                  ([actionId, actionName]) => {
-                    const key = moduleId + ":" + actionId;
-                    return (
-                      <td key={key}>
-                        <input
-                          type="checkbox"
-                          aria-label={moduleName + "، " + actionName}
-                          checked={permissions.has(key)}
-                          disabled={!editable || busy}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setPermissions((previous) => {
-                              const next = new Set(previous);
-                              if (checked) next.add(key);
-                              else next.delete(key);
-                              return next;
-                            });
-                          }}
-                        />
-                      </td>
-                    );
-                  },
-                )}
-              </tr>
-            ))}
+            {Object.entries(catalogue.modules).map(
+              ([moduleId, moduleTitle]) => (
+                <tr key={moduleId}>
+                  <th scope="row">
+                    <Icon name={moduleIcons[moduleId] ?? "user"} size={15} />
+                    {moduleTitle}
+                  </th>
+                  {Object.entries(catalogue.actions).map(
+                    ([actionId, actionTitle]) => {
+                      const key = moduleId + ":" + actionId;
+                      const checked = permissions.has(key);
+                      return (
+                        <td key={key}>
+                          <button
+                            className="users-permission"
+                            type="button"
+                            aria-pressed={checked}
+                            aria-label={moduleTitle + "، " + actionTitle}
+                            disabled={!editable || busy}
+                            onClick={() =>
+                              setPermissions((current) => {
+                                const next = new Set(current);
+                                if (next.has(key)) next.delete(key);
+                                else next.add(key);
+                                return next;
+                              })
+                            }
+                          >
+                            {checked ? "✓" : "—"}
+                          </button>
+                        </td>
+                      );
+                    },
+                  )}
+                </tr>
+              ),
+            )}
           </tbody>
         </table>
       </div>
       {error && (
-        <p role="alert" className="panel-pad">
+        <p className="users-error" role="alert">
           {error}
         </p>
       )}
       {editable && (
-        <div className="panel-pad">
-          <button className="primary" disabled={busy}>
-            {role ? "ذخیرهٔ مجوزها" : "ایجاد نقش"}
-          </button>
+        <div className="users-dialog-actions">
           {onClose && (
-            <button type="button" disabled={busy} onClick={onClose}>
+            <button
+              type="button"
+              className="users-button"
+              disabled={busy}
+              onClick={onClose}
+            >
               انصراف
             </button>
           )}
+          <button className="users-button primary" disabled={busy || !changed}>
+            {role ? "ذخیرهٔ مجوزها" : "ذخیره"}
+          </button>
         </div>
       )}
     </form>
   );
   return onClose ? (
-    <FormDialog title="تعریف نقش جدید" busy={busy} onClose={onClose}>
+    <FormDialog
+      title="تعریف نقش جدید"
+      className="users-dialog users-dialog-wide"
+      busy={busy}
+      onClose={onClose}
+    >
       {form}
     </FormDialog>
   ) : (
-    form
+    <section className="panel users-card users-matrix">
+      <header>
+        <h2>ماتریس دسترسی · {role?.name}</h2>
+        {role?.description && <p>{role.description}</p>}
+      </header>
+      {form}
+    </section>
   );
 }

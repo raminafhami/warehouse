@@ -14,8 +14,9 @@ export function ImportEditor({ options, close, updated }) {
   const command = useCommand();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [modelId, setModelId] = useState("");
+  const [modelId, setModelId] = useState(options.models[0]?.id ?? "");
   const [pasted, setPasted] = useState("");
+  const [mode, setMode] = useState("pair");
   const [page, setPage] = useState(0);
   const [file, setFile] = useState(
     /** @type {{name:string, rows:ReturnType<typeof parseTextRows>} | null} */ (
@@ -26,9 +27,12 @@ export function ImportEditor({ options, close, updated }) {
   const [report, setReport] = useState(
     /** @type {import("./api.js").ImportReport|null} */ (null),
   );
-  const rows = file?.rows ?? parseTextRows(pasted);
+  const rows = file?.rows ?? parseTextRows(pasted, mode);
   const model = options.models.find((entry) => entry.id === modelId);
-  const preview = previewImportRows(rows, model?.imeiSlots);
+  const preview = previewImportRows(
+    rows,
+    mode === "pair" ? model?.imeiSlots : 1,
+  );
   const validCount = preview.filter((row) => row.valid).length;
   const pageCount = Math.ceil(preview.length / 5);
 
@@ -43,12 +47,14 @@ export function ImportEditor({ options, close, updated }) {
     setError("");
     setPage(0);
     try {
-      const imported = await readImportFile(selected);
+      const imported = await readImportFile(selected, mode);
       if (!imported.length || imported.length > 1000) {
         setError("هر بار بین ۱ و ۱۰۰۰ ردیف IMEI وارد کنید.");
         return;
       }
       setFile({ name: selected.name, rows: imported });
+      if (imported.some((row) => row.hamtaCode !== undefined)) setMode("hamta");
+      else if (imported.every((row) => row.cells.length === 1)) setMode("list");
     } catch (cause) {
       setError(
         cause instanceof Error && /^[\u0600-\u06ff]/.test(cause.message)
@@ -74,6 +80,7 @@ export function ImportEditor({ options, close, updated }) {
       const result = await command("/imei/imports", {
         modelId,
         source: file?.name ?? "ورود دستی",
+        mode,
         rows,
       });
       setReport(result);
@@ -89,40 +96,65 @@ export function ImportEditor({ options, close, updated }) {
       title="بارگذاری فهرست IMEI مجاز"
       onClose={close}
       busy={busy || reading}
+      wide
     >
       {report ? (
         <>
           <ImportReport report={report} />
-          <button onClick={close}>بستن</button>
+          <div className="imei-dialog-actions">
+            <button onClick={close}>بستن</button>
+          </div>
         </>
       ) : (
-        <form onSubmit={save}>
-          <label>
-            مدل گوشی
-            <select
-              name="modelId"
-              required
-              value={modelId}
-              onChange={(event) => setModelId(event.target.value)}
-            >
-              <option value="">انتخاب مدل</option>
-              {options.models.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · {item.imeiSlots.toLocaleString("fa")} IMEI
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            فایل فهرست
-            <input
-              name="file"
-              type="file"
-              accept=".xlsx,.csv,.txt"
-              onChange={(event) => void chooseFile(event)}
-              disabled={reading || busy}
-            />
-          </label>
+        <form onSubmit={save} className="imei-editor-form">
+          <div className="imei-form-grid">
+            <label>
+              نوع فهرست
+              <select
+                value={mode}
+                onChange={(event) => {
+                  setMode(event.target.value);
+                  setFile(null);
+                  setPage(0);
+                }}
+              >
+                <option value="pair">فقط IMEI مطابق تعداد سیم‌کارت مدل</option>
+                <option value="list">فقط IMEI برد (یک ستون)</option>
+                <option value="hamta">IMEI و کد همتا (دو ستون)</option>
+              </select>
+            </label>
+            <label>
+              مدل گوشی
+              <select
+                name="modelId"
+                required
+                value={modelId}
+                onChange={(event) => setModelId(event.target.value)}
+              >
+                <option value="">انتخاب مدل</option>
+                {options.models.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({item.code}) ·{" "}
+                    {item.imeiSlots.toLocaleString("fa")} IMEI
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="imei-file-label">
+              فایل اکسل IMEI
+              <small>
+                XLSX، CSV یا TXT · ستون‌های IMEI1 و IMEI2 خودکار تشخیص داده
+                می‌شوند
+              </small>
+              <input
+                name="file"
+                type="file"
+                accept=".xlsx,.csv,.txt"
+                onChange={(event) => void chooseFile(event)}
+                disabled={reading || busy}
+              />
+            </label>
+          </div>
           {reading && <p role="status">در حال خواندن…</p>}
           {file ? (
             <div className="toolbar">
@@ -142,11 +174,16 @@ export function ImportEditor({ options, close, updated }) {
           ) : (
             <label>
               یا فهرست را وارد کنید
+              <small>
+                هر گوشی در یک سطر. دو شناسه را با ویرگول یا در دو ستون وارد
+                کنید.
+              </small>
               <textarea
                 name="rows"
                 rows={5}
                 maxLength={85000}
                 dir="ltr"
+                className="imei-mono"
                 value={pasted}
                 onChange={(event) => {
                   setPasted(event.target.value);
@@ -156,11 +193,10 @@ export function ImportEditor({ options, close, updated }) {
               />
             </label>
           )}
-          <p>
-            برای هر گوشی یک ردیف وارد کنید. برای دو شناسه از ویرگول یا دو ستون
-            IMEI1 و IMEI2 استفاده کنید. از فایل اکسل شیت اول خوانده می‌شود.
-          </p>
           {error && <p role="alert">{error}</p>}
+          {rows.length > 1000 && (
+            <p role="alert">هر بار حداکثر ۱۰۰۰ ردیف IMEI وارد کنید.</p>
+          )}
           {preview.length > 0 && (
             <section aria-label="پیش‌نمایش IMEI">
               <p aria-live="polite">
@@ -173,7 +209,7 @@ export function ImportEditor({ options, close, updated }) {
                   <thead>
                     <tr>
                       <th>IMEI1</th>
-                      <th>IMEI2</th>
+                      <th>{mode === "hamta" ? "کد همتا" : "IMEI2"}</th>
                       <th>اعتبار</th>
                     </tr>
                   </thead>
@@ -181,10 +217,14 @@ export function ImportEditor({ options, close, updated }) {
                     {preview.slice(page * 5, page * 5 + 5).map((row) => (
                       <tr key={row.row}>
                         <td>
-                          <bdi>{row.cells[0] || "—"}</bdi>
+                          <bdi className="imei-mono">{row.cells[0] || "—"}</bdi>
                         </td>
                         <td>
-                          <bdi>{row.cells[1] || "—"}</bdi>
+                          <bdi className="imei-mono">
+                            {(mode === "hamta"
+                              ? row.hamtaCode
+                              : row.cells[1]) || "—"}
+                          </bdi>
                         </td>
                         <td>
                           <span
@@ -224,12 +264,16 @@ export function ImportEditor({ options, close, updated }) {
               )}
             </section>
           )}
-          <div className="toolbar">
-            <button className="primary" disabled={busy || reading}>
-              ثبت فهرست
-            </button>
+          <div className="imei-dialog-actions">
             <button type="button" onClick={close} disabled={busy || reading}>
-              انصراف
+              بستن
+            </button>
+            <button
+              className="imei-button primary"
+              disabled={busy || reading || !rows.length || rows.length > 1000}
+            >
+              اعتبارسنجی و افزودن
+              {rows.length ? " (" + rows.length.toLocaleString("fa") + ")" : ""}
             </button>
           </div>
         </form>
@@ -240,15 +284,47 @@ export function ImportEditor({ options, close, updated }) {
 
 /** @param {{report:import("./api.js").ImportReport}} props */
 export function ImportReport({ report }) {
+  const duplicates = report.errors.filter(
+    (issue) => issue.code === "DUPLICATE",
+  ).length;
   return (
     <>
-      <p role="status">
-        {report.accepted.toLocaleString("fa")} ردیف ثبت شد.{" "}
-        {report.errors.length.toLocaleString("fa")} ردیف رد شد.
+      <p role="status" className="imei-import-result">
+        {report.accepted.toLocaleString("fa")} گوشی افزوده شد ·{" "}
+        {(report.updated ?? 0).toLocaleString("fa")} کد همتا تکمیل شد ·{" "}
+        {(report.existing ?? 0).toLocaleString("fa")} رکورد موجود بدون تغییر ·{" "}
+        {(report.errors.length - duplicates).toLocaleString("fa")} نامعتبر ·{" "}
+        {duplicates.toLocaleString("fa")} تکراری
       </p>
       <p>
         {report.modelName} · {report.source}
       </p>
+      {!!report.reconciliation?.length && (
+        <details>
+          <summary>نتیجهٔ تطبیق به تفکیک IMEI</summary>
+          <ul>
+            {report.reconciliation.map((item) => (
+              <li key={item.row}>
+                ردیف {item.row.toLocaleString("fa-IR")} · <bdi>{item.imei}</bdi>{" "}
+                ·{" "}
+                {
+                  {
+                    HAS_HAMTA: "کد همتا دارد",
+                    MISSING_HAMTA: "کد همتا ندارد",
+                    HAMTA_CONFLICT: "کد همتای متفاوت",
+                    SAME_HAMTA: "کد همتای یکسان",
+                    HAMTA_ADDED: "کد همتا تکمیل شد",
+                  }[
+                    /** @type {"HAS_HAMTA"|"MISSING_HAMTA"|"HAMTA_CONFLICT"|"SAME_HAMTA"|"HAMTA_ADDED"} */ (
+                      item.status
+                    )
+                  ]
+                }
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {report.errors.length > 0 && (
         <ol>
           {report.errors.map(({ row, code }, index) => (
@@ -265,11 +341,17 @@ export function ImportReport({ report }) {
 /** @param {{options:import("./api.js").Options,close:()=>void,created:(id:string)=>void}} props */
 export function OrderEditor({ options, close, created }) {
   const command = useCommand();
-  const [modelId, setModel] = useState("");
+  const [modelId, setModel] = useState(options.models[0]?.id ?? "");
   const [colorId, setColor] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const model = options.models.find((entry) => entry.id === modelId);
+  const colors = options.colors.filter((item) =>
+    model?.colorIds.includes(item.id),
+  );
+  const selectedColor = colors.some((item) => item.id === colorId)
+    ? colorId
+    : (colors[0]?.id ?? "");
   /** @param {import("react").FormEvent<HTMLFormElement>} event */
   async function save(event) {
     event.preventDefault();
@@ -280,7 +362,7 @@ export function OrderEditor({ options, close, created }) {
       /** @type {import("./api.js").Order} */
       const order = await command("/imei/orders", {
         modelId,
-        colorId,
+        colorId: selectedColor,
         count: Number(form.get("count")),
         lineId: form.get("lineId"),
       });
@@ -293,66 +375,80 @@ export function OrderEditor({ options, close, created }) {
   }
   return (
     <ImeiDialog title="ثبت دستور تولید" onClose={close} busy={busy}>
-      <form onSubmit={save}>
-        <label>
-          مدل
-          <select
-            name="modelId"
-            value={modelId}
-            onChange={(event) => {
-              setModel(event.target.value);
-              setColor("");
-            }}
-            required
-          >
-            <option value="">انتخاب مدل</option>
-            {options.models.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          رنگ
-          <select
-            name="colorId"
-            value={colorId}
-            onChange={(event) => setColor(event.target.value)}
-            required
-          >
-            <option value="">انتخاب رنگ</option>
-            {options.colors
-              .filter((item) => model?.colorIds.includes(item.id))
-              .map((item) => (
+      <form onSubmit={save} className="imei-editor-form">
+        <div className="imei-form-grid">
+          <label>
+            مدل
+            <select
+              name="modelId"
+              value={modelId}
+              onChange={(event) => {
+                setModel(event.target.value);
+                setColor("");
+              }}
+              required
+            >
+              <option value="">انتخاب مدل</option>
+              {options.models.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
                 </option>
               ))}
-          </select>
-        </label>
-        <label>
-          تعداد
-          <input name="count" type="number" required min={1} max={1000000} />
-        </label>
-        <label>
-          خط تولید
-          <select name="lineId" required defaultValue="">
-            <option value="">انتخاب خط</option>
-            {options.lines.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            </select>
+          </label>
+          <label>
+            رنگ
+            <select
+              name="colorId"
+              value={selectedColor}
+              onChange={(event) => setColor(event.target.value)}
+              required
+            >
+              <option value="">انتخاب رنگ</option>
+              {colors.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            تعداد
+            <input
+              name="count"
+              type="number"
+              required
+              min={1}
+              max={1000000}
+              defaultValue={50}
+            />
+          </label>
+          <label>
+            خط تولید
+            <select
+              name="lineId"
+              required
+              defaultValue={options.lines[0]?.id ?? ""}
+            >
+              <option value="">انتخاب خط</option>
+              {options.lines.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         {error && <p role="alert">{error}</p>}
-        <div className="toolbar">
-          <button className="primary" disabled={busy}>
-            ثبت دستور
-          </button>
+        <div className="imei-dialog-actions">
           <button type="button" onClick={close} disabled={busy}>
             انصراف
+          </button>
+          <button
+            className="imei-button primary"
+            disabled={busy || !selectedColor}
+          >
+            ثبت
           </button>
         </div>
       </form>

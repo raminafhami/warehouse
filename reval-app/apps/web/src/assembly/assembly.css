@@ -1,0 +1,433 @@
+.assembly-screen,
+.assembly-work {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  align-content: start;
+  font-size: 13.5px;
+}
+.assembly-screen .page-header,
+.assembly-work .page-header,
+.assembly-screen h1,
+.assembly-work h1,
+.assembly-work h2,
+.assembly-work h3,
+.assembly-work p,
+.assembly-queue h2,
+.assembly-queue p {
+  margin: 0;
+}
+.assembly-models,
+.assembly-actions,
+.assembly-between {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.assembly-between {
+  justify-content: space-between;
+}
+.assembly-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: linear-gradient(180deg, #fff, var(--soft));
+  box-shadow: var(--shadow-1);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.assembly-button.small {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.assembly-button.primary {
+  background: linear-gradient(180deg, #ffb829, #f19e00);
+  border-color: #df9300;
+  color: #1a1200;
+  box-shadow:
+    inset 0 1px #ffffff73,
+    0 4px 14px #f5a30047;
+}
+.assembly-models button[aria-pressed="true"] {
+  background: linear-gradient(180deg, #30333a, #17181b);
+  border-color: #17181b;
+  color: #fff;
+  box-shadow:
+    inset 0 -2px #f5a300,
+    0 3px 8px #0003;
+}
+.assembly-button.green {
+  background: linear-gradient(180deg, #207d50, #176141);
+  border-color: #155637;
+  color: white;
+  box-shadow: 0 3px 9px #17614133;
+}
+.assembly-button svg,
+.assembly-empty svg,
+.assembly-scan svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.assembly-receive {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid #c8daef;
+  border-radius: 12px;
+  background: #eef4fb;
+  color: #174a85;
+}
+.assembly-route {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+.assembly-route:empty {
+  display: none;
+}
+.assembly-route button {
+  display: flex;
+  flex: 1 0 112px;
+  flex-direction: column;
+  align-items: start;
+  gap: 1px;
+  min-height: 85px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-align: start;
+}
+.assembly-route button strong {
+  color: var(--text);
+  font-size: 13px;
+}
+.assembly-route button[aria-pressed="true"] {
+  background: var(--brand-50);
+  border: 2px solid var(--brand);
+  padding: 7px 11px;
+  color: #6a3a00;
+}
+.assembly-split {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.assembly-queue {
+  overflow: hidden;
+}
+.assembly-card > header,
+.assembly-queue > header {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-2);
+}
+.assembly-card > header {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+.assembly-card h2,
+.assembly-queue h2 {
+  font-size: 14px;
+  font-weight: 700;
+}
+.assembly-queue header p,
+.assembly-queue small,
+.assembly-muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+.assembly-queue header p {
+  margin-top: 2px;
+}
+.assembly-queue ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.assembly-queue li button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line-2);
+  background: #fff;
+  text-align: start;
+}
+.assembly-queue li:last-child button {
+  border-bottom: 0;
+}
+.assembly-queue li button:hover {
+  background: var(--soft);
+}
+.assembly-queue li button[aria-pressed="true"] {
+  background: var(--brand-50);
+  box-shadow: inset -3px 0 var(--brand);
+}
+.assembly-queue li button > span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+.assembly-queue li bdi {
+  font-size: 12px;
+}
+.assembly-phone {
+  padding: 14px 16px;
+}
+.assembly-phone-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.assembly-phone dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 0;
+}
+.assembly-phone dt {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.assembly-phone dd {
+  margin: 2px 0 0;
+}
+.assembly-imei {
+  font-size: 15px;
+}
+.assembly-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.assembly-progress progress {
+  flex: 1;
+  min-width: 50px;
+  height: 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  accent-color: var(--brand);
+}
+.assembly-progress progress::-webkit-progress-bar {
+  background: #edece7;
+  border-radius: 999px;
+}
+.assembly-progress progress::-webkit-progress-value {
+  background: var(--brand);
+  border-radius: 999px;
+}
+.assembly-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: #edeae4;
+  color: #56524c;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.assembly-badge.queued,
+.assembly-badge.testing {
+  background: #e8f0fb;
+  color: #174a85;
+}
+.assembly-badge.installing,
+.assembly-badge.review {
+  color: #744700;
+  background: #fff0cf;
+}
+.assembly-badge.pass,
+.assembly-badge.transferred,
+.assembly-button.pass:not(:disabled) {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+.assembly-badge.fail,
+.assembly-button.fail:not(:disabled) {
+  color: var(--bad);
+  background: var(--bad-bg);
+}
+.assembly-card-body,
+.assembly-subsection,
+.assembly-test-group {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.assembly-card-body {
+  padding: 14px 16px;
+}
+.assembly-card-body table {
+  font-size: 13px;
+}
+.assembly-card-body th,
+.assembly-card-body td {
+  text-align: start;
+}
+.assembly-subsection {
+  border-top: 1px solid var(--line-2);
+  padding-top: 12px;
+}
+.assembly-subsection h3 {
+  font-size: 13.5px;
+}
+.assembly-scan {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+}
+.assembly-scan label {
+  position: relative;
+  flex: 1 1 220px;
+}
+.assembly-scan label svg {
+  position: absolute;
+  inset-inline-start: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.assembly-work .assembly-scan input,
+.assembly-screen .assembly-scan input {
+  height: 44px;
+  padding-inline: 46px 12px;
+  border-radius: 8px;
+  direction: ltr;
+  text-align: left;
+  font-family: "JetBrains Mono", Vazirmatn, monospace;
+}
+.assembly-scan input::placeholder {
+  direction: rtl;
+  text-align: right;
+  padding-inline-end: 32px;
+  font-family: Vazirmatn, sans-serif;
+}
+.assembly-scan input:focus {
+  outline: 0;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px #f5a30033;
+}
+.assembly-scan button {
+  white-space: nowrap;
+}
+.assembly-question,
+.assembly-test {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: #fff;
+  font-size: 13px;
+}
+.assembly-question .assembly-button {
+  font-weight: 400;
+}
+.assembly-question.yes {
+  border-color: #9fd8b2;
+  background: #f3fbf6;
+}
+.assembly-question.no,
+.assembly-issue-box {
+  border-color: #f1b0a8;
+  background: #fff6f5;
+}
+.assembly-question.yes button[aria-pressed="true"] {
+  color: var(--ok);
+  border-color: #9fd8b2;
+}
+.assembly-question.no button[aria-pressed="true"] {
+  color: var(--bad);
+  border-color: #f1b0a8;
+}
+.assembly-test-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.assembly-test-actions select {
+  width: min(14rem, 100%);
+}
+.assembly-issue-box,
+.assembly-notice,
+.assembly-alert {
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.assembly-issue-box,
+.assembly-alert {
+  color: var(--bad);
+  background: var(--bad-bg);
+}
+.assembly-case-link {
+  color: var(--brand-700);
+}
+.assembly-notice {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+.assembly-empty {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  color: var(--muted);
+  padding: 24px 16px;
+  text-align: center;
+}
+.assembly-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 800px) {
+  .assembly-split {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 480px) {
+  .assembly-scan {
+    flex-wrap: wrap;
+  }
+}

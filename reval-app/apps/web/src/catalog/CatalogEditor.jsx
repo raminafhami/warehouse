@@ -2,18 +2,29 @@ import { useEffect, useRef, useState } from "react";
 import { labels, schemas } from "./catalog.js";
 import { useOptions } from "./useOptions.js";
 import { errorMessage, request } from "../request/identity.js";
+import { BomFields, bomFromForm } from "./BomFields.jsx";
 
-/** @param {{ kind: string, entry?: import("./catalog.js").Entry, onClose: () => void, onSave: () => void }} props */
-export function CatalogEditor({ kind, entry, onClose, onSave }) {
+/** @param {{ kind: string, entry?: import("./catalog.js").Entry, parentId?:string, allowInitialBom?:boolean, onClose: () => void, onSave: (id:string) => void }} props */
+export function CatalogEditor({
+  kind,
+  entry,
+  parentId,
+  allowInitialBom,
+  onClose,
+  onSave,
+}) {
   const fields = (schemas[kind] ?? []).filter(
     (field) =>
       !entry ||
       kind !== "models" ||
       !["colorIds", "imeiSlots"].includes(field.key),
   );
-  const options = useOptions(
-    fields.flatMap((field) => (field.pick ? [field.pick] : [])),
-  );
+  const [withBom, setWithBom] = useState(false);
+  const options = useOptions([
+    ...fields.flatMap((field) => (field.pick ? [field.pick] : [])),
+    ...(withBom ? ["skus", "stations"] : []),
+  ]);
+  const location = kind === "locations" && !entry;
   const dialog = useRef(/** @type {HTMLDialogElement | null} */ (null));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -57,17 +68,27 @@ export function CatalogEditor({ kind, entry, onClose, onSave }) {
             return [field.key, value];
           }),
       );
-      await request("/master/" + kind + (entry ? "/" + entry.id : ""), {
-        method: entry ? "PATCH" : "POST",
-        body: {
-          code: form.get("code"),
-          name: form.get("name"),
-          parentId: form.get("parentId"),
-          version: entry?.version,
-          data,
+      const code = location
+        ? ["zone", "row", "shelf", "level"]
+            .map((key) => String(form.get(key) ?? "").trim())
+            .join("-")
+        : form.get("code");
+      /** @type {import("./catalog.js").Entry} */
+      const row = await request(
+        "/master/" + kind + (entry ? "/" + entry.id : ""),
+        {
+          method: entry ? "PATCH" : "POST",
+          body: {
+            code,
+            name: form.get("name") || (location ? code : ""),
+            parentId: form.get("parentId"),
+            version: entry?.version,
+            data,
+            ...(withBom ? { bom: bomFromForm(form) } : {}),
+          },
         },
-      });
-      onSave();
+      );
+      onSave(row.id);
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -75,38 +96,76 @@ export function CatalogEditor({ kind, entry, onClose, onSave }) {
     }
   }
 
+  const title = entry
+    ? "ویرایش " + labels[kind]
+    : ({ models: "تعریف گوشی جدید", suppliers: "تأمین‌کننده جدید" }[
+        /** @type {"models"|"suppliers"} */ (kind)
+      ] ?? "تعریف " + labels[kind]);
   return (
     <dialog
-      className="panel editor"
+      className={
+        "panel editor master-dialog" +
+        (kind === "models" ? " master-dialog-wide" : "")
+      }
+      aria-label={title}
       ref={dialog}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onClose();
       }}
     >
-      <h2>
-        {entry ? "ویرایش " : "تعریف "}
-        {labels[kind]}
-      </h2>
+      <h2>{title}</h2>
       <form onSubmit={save}>
-        <label>
-          کد
-          <input
-            name="code"
-            dir="ltr"
-            defaultValue={entry?.code}
-            disabled={Boolean(entry)}
-            required
-          />
-        </label>
-        <label>
-          نام
-          <input name="name" defaultValue={entry?.name} required />
-        </label>
-        {options.loading && <p role="status">در حال دریافت گزینه‌ها…</p>}
-        {!options.loading &&
-          fields
-            .filter((field) => !(entry && field.key === "parentId"))
+        <div className="master-form-grid">
+          {!location && (
+            <label>
+              {kind === "models"
+                ? "کد مدل"
+                : kind === "skus"
+                  ? "کد کالا"
+                  : "کد"}
+              <input
+                name="code"
+                dir="ltr"
+                defaultValue={entry?.code}
+                disabled={Boolean(entry)}
+                required
+              />
+            </label>
+          )}
+          <label>
+            {kind === "models" ? "نام تجاری" : "نام"}
+            <input
+              name="name"
+              defaultValue={entry?.name}
+              required={!location}
+            />
+          </label>
+          {location &&
+            [
+              ["zone", "زون", "A"],
+              ["row", "ردیف", "01"],
+              ["shelf", "قفسه", "01"],
+              ["level", "طبقه", "1"],
+            ].map(([key, label, initial]) => (
+              <label key={key}>
+                {label}
+                <input
+                  name={key}
+                  dir="ltr"
+                  defaultValue={initial}
+                  pattern="[A-Za-z0-9]+"
+                  required
+                />
+              </label>
+            ))}
+          {options.loading && <p role="status">در حال دریافت گزینه‌ها…</p>}
+          {fields
+            .filter(
+              (field) =>
+                !(entry && field.key === "parentId") &&
+                (!field.pick || options.entries[field.pick]),
+            )
             .map((field) => {
               const value = entry?.data[field.key] ?? field.initial;
               return (
@@ -120,7 +179,11 @@ export function CatalogEditor({ kind, entry, onClose, onSave }) {
                       name={field.key}
                       multiple={field.multiple}
                       required={!field.optional}
-                      defaultValue={value ?? (field.multiple ? [] : "")}
+                      defaultValue={
+                        value ??
+                        (field.key === "parentId" ? parentId : undefined) ??
+                        (field.multiple ? [] : "")
+                      }
                     >
                       {!field.multiple && <option value="">انتخاب</option>}
                       {options.entries[field.pick]?.map((option) => (
@@ -158,18 +221,46 @@ export function CatalogEditor({ kind, entry, onClose, onSave }) {
                 </label>
               );
             })}
+        </div>
+        {kind === "models" && !entry && allowInitialBom && (
+          <section className="master-initial-bom">
+            <label className="master-inline-check">
+              <input
+                type="checkbox"
+                checked={withBom}
+                onChange={(event) => setWithBom(event.target.checked)}
+              />
+              فهرست قطعات (BOM)
+            </label>
+            {withBom && !options.loading && (
+              <BomFields
+                skus={options.entries.skus ?? []}
+                stations={options.entries.stations ?? []}
+              />
+            )}
+          </section>
+        )}
         {(error || options.error) && (
           <p role="alert">{error || options.error}</p>
         )}
-        <div className="toolbar">
+        <div className="master-dialog-actions">
           <button
-            className="primary"
+            type="button"
+            className="master-button"
+            onClick={onClose}
+            disabled={busy}
+          >
+            انصراف
+          </button>
+          <button
+            className="master-button primary"
             disabled={busy || options.loading || Boolean(options.error)}
           >
-            ذخیره
-          </button>
-          <button type="button" onClick={onClose} disabled={busy}>
-            انصراف
+            {kind === "models" && !entry
+              ? "ثبت گوشی"
+              : location
+                ? "ذخیره و تولید بارکد"
+                : "ذخیره"}
           </button>
         </div>
       </form>

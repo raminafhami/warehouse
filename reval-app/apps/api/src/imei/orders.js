@@ -105,8 +105,15 @@ export async function createOrder(store, input, authorize, session) {
   return publicRow(row);
 }
 
-/** @param {Store} store @param {Order} order @param {string} actorId @param {Session} session @param {Unit} [replacing] */
-export async function allocateUnit(store, order, actorId, session, replacing) {
+/** @param {Store} store @param {Order} order @param {string} actorId @param {Session} session @param {Unit} [replacing] @param {string} [boardImei] */
+export async function allocateUnit(
+  store,
+  order,
+  actorId,
+  session,
+  replacing,
+  boardImei,
+) {
   if (
     replacing &&
     (replacing.orderId !== String(order._id) || replacing.state !== "void")
@@ -123,7 +130,13 @@ export async function allocateUnit(store, order, actorId, session, replacing) {
     {
       modelId: order.modelId,
       status: "free",
-      numbers: { $size: order.imeiSlots },
+      ...(boardImei
+        ? {
+            numbers: boardImei,
+            ["hamtaCodes." + boardImei]: { $exists: true },
+            hasError: { $ne: true },
+          }
+        : { numbers: { $size: order.imeiSlots } }),
     },
     { $set: { status: "allocated", unitId: String(id), scope: order.scope } },
     { session, sort: { _id: 1 }, returnDocument: "after" },

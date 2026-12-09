@@ -9,7 +9,7 @@
  * @param {string} context.action
  * @param {string} context.module
  * @param {User | null} context.actor
- * @param {Pick<Audit, "result" | "entityId" | "reason" | "before" | "after">} detail
+ * @param {Pick<Audit, "result" | "entityId" | "scope" | "reason" | "before" | "after">} detail
  * @param {import("mongodb").ClientSession} [session]
  */
 export async function appendAudit(store, context, detail, session) {
@@ -17,6 +17,7 @@ export async function appendAudit(store, context, detail, session) {
     {
       actorId: context.actor?._id ?? null,
       actorName: context.actor?.name ?? null,
+      ...(context.actor ? { actorRoleId: context.actor.roleId } : {}),
       action: context.action,
       module: context.module,
       at: new Date(),

@@ -3,10 +3,10 @@ import defaultRoles from "./default-roles.json" with { type: "json" };
 import { hashPassword } from "./password.js";
 import { validPassword, normalizeUsername } from "./validation.js";
 
-/** @typedef {{ _id: string, name: string, permissions: string[], builtIn: boolean }} Role */
+/** @typedef {{ _id: string, name: string, description?:string, permissions: string[], builtIn: boolean }} Role */
 /** @typedef {{ _id: ObjectId, username: string, name: string, unit: string, roleId: string, organizationWide: boolean, scopes: import("./permissions.js").Scope[], active: boolean, mustChangePassword: boolean, passwordHash: string, version: number, demoAccount?: true }} User */
 /** @typedef {{ _id: string, userId: ObjectId, version: number, expiresAt: Date }} Session */
-/** @typedef {{ actorId: ObjectId | null, actorName: string | null, action: string, module: string, entityId?: string, before?: object, after?: object, result: "success" | "rejected", reason?: string, at: Date, correlationId: string }} Audit */
+/** @typedef {{ actorId: ObjectId | null, actorName: string | null, actorRoleId?:string, action: string, module: string, entityId?: string, scope?:import("./permissions.js").Scope, before?: object, after?: object, result: "success" | "rejected", reason?: string, at: Date, correlationId: string }} Audit */
 
 /** @param {import("mongoose").Connection} database */
 export function identityStore(database) {

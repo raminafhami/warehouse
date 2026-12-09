@@ -108,6 +108,11 @@ export async function enter(store, actor, body, session) {
     { session },
   );
   if (!unit?.basketId) throw missing();
+  if (
+    body.basketId !== undefined &&
+    String(objectId(body.basketId)) !== unit.basketId
+  )
+    throw conflict("شناسه اسکن‌شده متعلق به گوشی انتخاب‌شده نیست.");
   const basket = await store.baskets.findOne(
     { _id: objectId(unit.basketId), unitId: String(unit._id) },
     { session },
@@ -146,6 +151,7 @@ export async function enter(store, actor, body, session) {
     _id: new ObjectId(),
     unitId: String(unit._id),
     unitCode: unit.code,
+    imei: unit.numbers[0],
     basketId: String(basket._id),
     scope,
     modelName: basket.modelName,
@@ -592,7 +598,7 @@ export async function detail(store, visit, actor) {
     visit.enteredBy === String(actor.user._id) &&
     (!settings.allowedRoleIds.length ||
       settings.allowedRoleIds.includes(actor.user.roleId));
-  const [parts, results, defects, history] = await Promise.all([
+  const [parts, results, defects, history, unit] = await Promise.all([
     store.parts
       .find({
         basketId: visit.basketId,
@@ -613,9 +619,20 @@ export async function detail(store, visit, actor) {
       .find({ unitId: visit.unitId, ...scopeQuery(actor.grant) })
       .sort({ entryAt: 1, _id: 1 })
       .toArray(),
+    visit.imei
+      ? null
+      : store.imei.units.findOne(
+          { _id: objectId(visit.unitId) },
+          { projection: { numbers: 1 } },
+        ),
   ]);
   return {
-    visit: publicRow({ ...visit, index: visit.routeIndex ?? visit.index }),
+    visit: publicRow({
+      ...visit,
+      imei: visit.imei ?? unit?.numbers[0],
+      index: visit.routeIndex ?? visit.index,
+    }),
+    basketCode: basket.code,
     routeLength: steps.length,
     history: history.map(publicRow),
     defects: defects.map(publicRow),

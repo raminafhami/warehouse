@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useResource } from "../components/useResource.js";
 import { errorMessage, request } from "../request/identity.js";
-import { dateLabel, uploadWaybill } from "./api.js";
+import { dateLabel, prepareWaybill, uploadWaybill } from "./api.js";
 
 const emptyOptions =
   /** @type {{warehouses:import("./api.js").Choice[],suppliers:import("./api.js").Choice[]}} */ ({
@@ -15,7 +15,8 @@ export function ShipmentEditor({ receiverName, onClose, onCreated }) {
   const dialog = useRef(/** @type {HTMLDialogElement|null} */ (null));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [filename, setFilename] = useState("");
+  const [file, setFile] = useState(/** @type {File | null} */ (null));
+  const fileInput = useRef(/** @type {HTMLInputElement | null} */ (null));
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
@@ -29,6 +30,7 @@ export function ShipmentEditor({ receiverName, onClose, onCreated }) {
     setBusy(true);
     setError("");
     try {
+      const attachment = file ? await prepareWaybill(file) : null;
       /** @type {import("./api.js").Shipment} */
       const shipment = await request("/shipments", {
         method: "POST",
@@ -41,11 +43,10 @@ export function ShipmentEditor({ receiverName, onClose, onCreated }) {
           notes: form.get("notes"),
         },
       });
-      const file = form.get("file");
       let warning = "";
-      if (file instanceof File && file.size) {
+      if (attachment) {
         try {
-          await uploadWaybill(shipment.id, file);
+          await uploadWaybill(shipment.id, attachment);
         } catch (error) {
           warning =
             "محموله ثبت شد. بارنامه بارگذاری نشد. " + errorMessage(error);
@@ -61,14 +62,27 @@ export function ShipmentEditor({ receiverName, onClose, onCreated }) {
   return (
     <dialog
       ref={dialog}
-      className="panel editor shipment-editor"
+      className="panel editor shipment-editor receiving-dialog"
+      aria-labelledby="create-shipment-title"
+      onClick={(event) => {
+        if (!busy && event.target === event.currentTarget) {
+          const rect = event.currentTarget.getBoundingClientRect();
+          if (
+            event.clientX < rect.left ||
+            event.clientX > rect.right ||
+            event.clientY < rect.top ||
+            event.clientY > rect.bottom
+          )
+            onClose();
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onClose();
       }}
     >
       <header className="shipment-editor-header">
-        <h2>ثبت محموله جدید</h2>
+        <h2 id="create-shipment-title">ثبت محموله جدید</h2>
         <button
           type="button"
           aria-label="بستن"
@@ -146,35 +160,71 @@ export function ShipmentEditor({ receiverName, onClose, onCreated }) {
               />
             </label>
           </div>
-          <label>
-            بارنامه
-            <span className="shipment-file-picker">
-              <span aria-hidden="true" className="shipment-file-icon">
-                +
-              </span>
-              <span>
-                <strong>{filename || "تصویر یا PDF بارنامه"}</strong>
-                <small>PNG، JPG یا PDF · حداکثر ۱٫۵ مگابایت</small>
-              </span>
-              <span className="shipment-file-button">انتخاب فایل</span>
+          <div className="receiving-field">
+            <span>بارنامه</span>
+            <div className={"shipment-file-picker" + (file ? " has-file" : "")}>
               <input
+                ref={fileInput}
+                hidden
                 name="file"
                 type="file"
                 aria-label="انتخاب فایل بارنامه"
                 accept="image/jpeg,image/png,application/pdf"
-                onChange={(event) =>
-                  setFilename(event.target.files?.[0]?.name ?? "")
-                }
+                onChange={(event) => {
+                  const selected = event.target.files?.[0];
+                  if (selected) setFile(selected);
+                  event.target.value = "";
+                }}
               />
-            </span>
-          </label>
+              <span aria-hidden="true" className="shipment-file-icon">
+                {file ? "▤" : "+"}
+              </span>
+              <span>
+                <strong>{file?.name || "تصویر یا PDF بارنامه"}</strong>
+                <small>
+                  {file
+                    ? (file.size / 1024).toLocaleString("fa", {
+                        maximumFractionDigits: 1,
+                      }) + " کیلوبایت"
+                    : "JPG، PNG یا PDF · حداکثر ۱٫۵ مگابایت · عکس‌ها خودکار فشرده می‌شوند"}
+                </small>
+              </span>
+              {file && (
+                <button
+                  className="ghost"
+                  type="button"
+                  onClick={() => {
+                    const url = URL.createObjectURL(file);
+                    const preview = window.open(url, "_blank");
+                    if (preview) preview.opener = null;
+                    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+                  }}
+                >
+                  مشاهده
+                </button>
+              )}
+              <button type="button" onClick={() => fileInput.current?.click()}>
+                {file ? "جایگزینی" : "انتخاب فایل"}
+              </button>
+              {file && (
+                <button
+                  className="ghost"
+                  aria-label="حذف فایل"
+                  type="button"
+                  onClick={() => setFile(null)}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
           <label>
             توضیحات
             <textarea name="notes" maxLength={500} rows={2} />
           </label>
           <dl className="shipment-editor-meta">
             <dt>اپراتور دریافت‌کننده</dt>
-            <dd>{receiverName}</dd>
+            <dd title={receiverName}>کاربر جاری (ثبت خودکار)</dd>
             <dt>تاریخ ورود</dt>
             <dd>{dateLabel.format(new Date())}</dd>
           </dl>
@@ -193,6 +243,9 @@ export function ShipmentEditor({ receiverName, onClose, onCreated }) {
             )}
         </div>
         <footer className="toolbar shipment-editor-footer">
+          <button type="button" onClick={onClose} disabled={busy}>
+            انصراف
+          </button>
           <button
             className="primary"
             disabled={
@@ -203,9 +256,6 @@ export function ShipmentEditor({ receiverName, onClose, onCreated }) {
             }
           >
             ایجاد و ادامه ثبت پالت‌ها
-          </button>
-          <button type="button" onClick={onClose} disabled={busy}>
-            انصراف
           </button>
         </footer>
       </form>

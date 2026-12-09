@@ -33,8 +33,14 @@ export function filterSearch(value) {
   );
 }
 
-/** @param {import("mongodb").Document} filter @param {RegExp | undefined} search @param {boolean} [shipmentFromCarton] */
-export function balancePipeline(filter, search, shipmentFromCarton = false) {
+/** @param {import("mongodb").Document} filter @param {RegExp | undefined} search @param {boolean} [shipmentFromCarton] @param {boolean} [details] */
+export function balancePipeline(
+  filter,
+  search,
+  shipmentFromCarton = false,
+  details = false,
+) {
+  /** @type {import("mongodb").Document[]} */
   const pipeline = [
     { $match: filter },
     {
@@ -87,6 +93,7 @@ export function balancePipeline(filter, search, shipmentFromCarton = false) {
     },
     { $unset: ["carton", "shipment", "cartonKey", "shipmentKey"] },
   ];
+  if (details) pipeline.splice(pipeline.length - 1, 0, ...cartonFields());
   if (search)
     pipeline.push({
       $match: {
@@ -95,10 +102,55 @@ export function balancePipeline(filter, search, shipmentFromCarton = false) {
           { skuCode: search },
           { locationCode: search },
           { supplierName: search },
+          { lot: search },
+          { palletCode: search },
         ],
       },
     });
   return pipeline;
+}
+
+/** @returns {import("mongodb").Document[]} */
+function cartonFields() {
+  const objectKey = (/** @type {string} */ input) => ({
+    $convert: { input, to: "objectId", onError: null, onNull: null },
+  });
+  return [
+    {
+      $set: {
+        catalogKey: objectKey("$skuId"),
+        palletLookup: objectKey("$palletId"),
+      },
+    },
+    {
+      $lookup: {
+        from: "reval_catalog",
+        localField: "catalogKey",
+        foreignField: "_id",
+        as: "catalogSku",
+      },
+    },
+    {
+      $lookup: {
+        from: "reval_pallets",
+        localField: "palletLookup",
+        foreignField: "_id",
+        as: "sourcePallet",
+      },
+    },
+    {
+      $set: {
+        skuName: { $first: "$catalogSku.name" },
+        specification: { $first: "$catalogSku.data.specification" },
+        partTypeId: { $first: "$catalogSku.data.partTypeId" },
+        palletCode: { $first: "$sourcePallet.code" },
+        lot: "$carton.lot",
+        initialQuantity: { $toString: "$carton.quantity" },
+        receivedAt: "$shipment.createdAt",
+      },
+    },
+    { $unset: ["catalogKey", "catalogSku", "palletLookup", "sourcePallet"] },
+  ];
 }
 
 /** @param {import("mongodb").Document[]} pipeline @param {string} group */
@@ -113,7 +165,16 @@ export function groupedStock(pipeline, group) {
           cartonCount: { $sum: 1 },
           source: { $first: "$supplierName" },
           locations: { $addToSet: { $ifNull: ["$locationCode", "$account"] } },
-          items: { $push: { cartonId: "$cartonId", version: "$version" } },
+          items: {
+            $push: {
+              cartonId: "$cartonId",
+              version: "$version",
+              cartonCode: "$cartonCode",
+              skuCode: "$skuCode",
+              account: "$account",
+              quantity: { $toString: "$quantity" },
+            },
+          },
           hasQuarantine: { $max: { $eq: ["$account", "quarantine"] } },
         },
       },
@@ -127,7 +188,7 @@ export function groupedStock(pipeline, group) {
         },
       },
       { $unwind: "$pallet" },
-      { $set: { code: "$pallet.code" } },
+      { $set: { code: "$pallet.code", at: "$pallet.at" } },
       { $unset: ["palletKey", "pallet"] },
     ];
   const zero = Decimal128.fromString("0");

@@ -1,10 +1,16 @@
-import { openPrintPreview } from "../components/PrintPreview.jsx";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { stages } from "../assembly/api.js";
+import { assemblyNumber, stages } from "../assembly/api.js";
+import {
+  AssemblyBadge,
+  AssemblyIcon,
+  AssemblyScan,
+  PhoneSummary,
+} from "../assembly/Workbench.jsx";
 import { Pagination } from "../components/Pagination.jsx";
+import { openReportPrintPreview } from "../components/PrintPreview.jsx";
 import { useResource } from "../components/useResource.js";
-import { errorMessage } from "../request/identity.js";
+import { errorMessage, request } from "../request/identity.js";
 import { useCommand } from "../request/useCommand.js";
 import { StationVisitPage } from "./StationVisitPage.jsx";
 
@@ -14,291 +20,470 @@ const empty = /** @type {import('../assembly/api.js').Queue} */ ({
   count: 0,
   access: { scan: false, pdf: false },
 });
-/** @param {{receive:boolean}} props */
-export function AssemblyPage({ receive }) {
-  const options = useResource(
-    "/assembly/options",
-    /** @type {import('../assembly/api.js').Station[]} */ ([]),
-    0,
-  );
+const emptyBoard = /** @type {import("../assembly/api.js").LineBoard} */ ({
+  models: [],
+  counts: [],
+});
+const emptyIncoming =
+  /** @type {{data:{id:string,code:string,version:number,handedBy?:string}[],count:number}} */ ({
+    data: [],
+    count: 0,
+  });
+
+/** @param {{receive:boolean,profile:import("../request/identity.js").Profile}} props */
+export function AssemblyPage({ receive, profile }) {
   const [selection, setSelection] = useSearchParams();
-  const lineId = selection.get("line") ?? "";
-  const stations = options.data.filter(
-    (row) => !lineId || row.lineId === lineId,
-  );
-  const stationId = selection.get("station") ?? stations[0]?.id ?? "";
-  const [modelId, setModel] = useState("");
   const [page, setPage] = useState(0);
   const [revision, reload] = useState(0);
-  const [scan, setScan] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const command = useCommand();
-  const station = stations.find((row) => row.id === stationId);
-  const params = new URLSearchParams({
+  const options = useResource(
+    "/assembly/options",
+    /** @type {import("../assembly/api.js").Station[]} */ ([]),
+    0,
+  );
+  const canTrace = profile.permissions.includes("trace:view");
+  const stationParam = selection.get("station");
+  const lineId =
+    selection.get("line") ??
+    options.data.find((item) => item.id === stationParam)?.lineId ??
+    options.data[0]?.lineId ??
+    "";
+  const lineStations = options.data.filter((item) => item.lineId === lineId);
+  const lineName = lineStations[0]?.lineName ?? "";
+  const lines = [
+    ...new Map(options.data.map((item) => [item.lineId, item.lineName])),
+  ];
+  const board = useResource(
+    lineStations.length
+      ? "/assembly/line-board?" + new URLSearchParams({ lineId })
+      : null,
+    emptyBoard,
+    revision,
+  );
+  const models = board.data.models;
+  const model =
+    models.find((item) => item.id === selection.get("model")) ??
+    models.find((item) =>
+      board.data.counts.some((count) => count.modelId === item.id),
+    ) ??
+    models[0];
+  const stationChoices = model
+    ? model.stationIds.flatMap((id) =>
+        lineStations.filter((station) => station.id === id),
+      )
+    : lineStations;
+  const station =
+    stationChoices.find((item) => item.id === stationParam) ??
+    stationChoices[0];
+  const stationId = station?.id ?? "";
+  const modelId = model?.id ?? "";
+  const queueParams = new URLSearchParams({
     stationId,
     page: String(page),
     ...(modelId ? { modelId } : {}),
   });
   const queue = useResource(
-    station ? "/assembly/queue?" + params : "/assembly/queue",
+    station ? "/assembly/queue?" + queueParams : null,
     empty,
     revision,
   );
-  const incomingParams = new URLSearchParams({
-    mode: "incoming",
-    status: "handed_over",
-    size: "1",
-    ...(lineId ? { lineId } : {}),
-  });
-  const incoming = useResource(
-    receive ? "/basket?" + incomingParams : null,
-    /** @type {{data:{id:string,code:string}[],count:number}} */ ({
-      data: [],
-      count: 0,
-    }),
+  const pending = useResource(
+    receive && lineId
+      ? "/basket?" +
+          new URLSearchParams({
+            mode: "incoming",
+            status: "handed_over",
+            size: "12",
+            lineId,
+          })
+      : null,
+    emptyIncoming,
     revision,
   );
-  const selectedVisit =
-    selection.get("visit") ??
-    queue.data.items.find((row) => row.visitId)?.visitId;
-  const effectiveModelId =
-    modelId || (queue.data.models.length === 1 ? queue.data.models[0].id : "");
+  const items = queue.data.items;
+  const selectedItemId = selection.get("item");
+  const selectedVisitId = selection.get("visit");
+  const chosen =
+    items.find(
+      (item) =>
+        item.id === selectedItemId ||
+        (selectedVisitId && item.visitId === selectedVisitId),
+    ) ??
+    items.find((item) => item.visitId) ??
+    items[0];
+  const selectedVisit = selectedVisitId || chosen?.visitId;
+  const currentMax = chosen?.maxRetests ?? station?.maxRetests ?? 0;
+  const loading = options.loading || board.loading || queue.loading;
+  const refresh = () => reload((value) => value + 1);
 
-  /** @param {string} id */
-  function selectStation(id) {
-    setSelection(
-      { ...(lineId ? { line: lineId } : {}), ...(id ? { station: id } : {}) },
-      { replace: true },
-    );
-    setModel("");
-    setScan("");
+  /** @param {{line?:string,model?:string,station?:string,item?:string}} params */
+  function select(params) {
+    setSelection(params, { replace: true });
     setError("");
-    setPage(0);
+    setNotice("");
+    if (!params.item) setPage(0);
   }
 
-  /** @param {import('react').FormEvent<HTMLFormElement>} event */
-  async function enter(event) {
-    event.preventDefault();
-    setError("");
+  /** @param {string} code @param {import("../assembly/api.js").QueueItem} entry */
+  async function enter(code, entry) {
     setBusy(true);
+    setError("");
+    setNotice("");
     try {
       /** @type {{visit:import('../assembly/api.js').Visit}} */
       const result = await command("/assembly/entry", {
         stationId,
-        modelId: effectiveModelId,
-        code: scan,
+        modelId: entry.modelId,
+        basketId: entry.id,
+        code,
       });
       setSelection({
+        line: lineId,
+        ...(modelId ? { model: modelId } : {}),
         station: stationId,
-        ...(lineId ? { line: lineId } : {}),
         visit: result.visit.id,
       });
-      setScan("");
-      reload((value) => value + 1);
-    } catch (error) {
-      setError(errorMessage(error));
+      refresh();
+      return true;
+    } catch (issue) {
+      setError(errorMessage(issue));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** @param {typeof emptyIncoming.data[number]} basket */
+  async function receiveBasket(basket) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await command("/basket/" + basket.id + "/receive", {
+        version: basket.version,
+      });
+      setNotice("سبد " + basket.code + " دریافت شد.");
+      refresh();
+    } catch (issue) {
+      setError(errorMessage(issue));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function print() {
+    setBusy(true);
+    setError("");
+    try {
+      /** @type {{items:import("../assembly/api.js").QueueItem[]}} */
+      const result = await request(
+        "/assembly/line-board/export?" +
+          new URLSearchParams({ lineId, ...(modelId ? { modelId } : {}) }),
+      );
+      openReportPrintPreview({
+        title: "گزارش وضعیت گوشی‌ها در ایستگاه‌ها",
+        context: [lineName, ...(model ? [model.name] : [])],
+        headers: ["ایستگاه", "IMEI", "وضعیت", "مرحله", "تلاش"],
+        rows: result.items.map((row) => [
+          [row.stationCode, row.stationName].filter(Boolean).join(" "),
+          row.imei ?? row.unitCode,
+          stages[row.status] ?? row.status,
+          assemblyNumber(row.routeIndex + 1) +
+            " از " +
+            assemblyNumber(row.routeLength),
+          assemblyNumber(row.attempt ?? 1),
+        ]),
+      });
+    } catch (issue) {
+      setError(errorMessage(issue));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="page-stack">
+    <div className="assembly-screen">
       <header className="page-header">
-        <h1>خط مونتاژ{station ? " · " + station.lineName : ""}</h1>
+        <h1>خط مونتاژ{lineName ? " · " + lineName : ""}</h1>
         <div className="toolbar">
-          {queue.data.models.length > 0 && (
-            <div className="chips dashboard-lines" aria-label="مدل گوشی">
-              {queue.data.models.map((model) => (
-                <button
-                  type="button"
-                  key={model.id}
-                  aria-pressed={effectiveModelId === model.id}
-                  onClick={() => {
-                    setModel(model.id === modelId ? "" : model.id);
-                    setPage(0);
-                  }}
-                >
-                  {model.name}
-                </button>
-              ))}
-            </div>
-          )}
-          {queue.data.access?.pdf && (
-            <button onClick={openPrintPreview}>PDF</button>
-          )}
-        </div>
-      </header>
-      {receive && (
-        <div className="assembly-banner">
-          <strong>
-            {incoming.data.count > 0
-              ? incoming.data.count.toLocaleString("fa-IR") +
-                " سبد تحویل مونتاژ شده و منتظر تأیید دریافت است"
-              : "دریافت سبد در مونتاژ"}
-          </strong>
-          <Link
-            className="badge active"
-            to={
-              "/basket?" +
-              new URLSearchParams({
-                mode: "incoming",
-                ...(lineId ? { line: lineId } : {}),
-                ...(incoming.data.data[0]
-                  ? { basket: incoming.data.data[0].id }
-                  : {}),
-              })
-            }
-          >
-            {incoming.data.data[0]?.code ?? "مشاهده صف دریافت"}
-          </Link>
-        </div>
-      )}
-      {station && (
-        <div
-          className="station-tabs assembly-steps"
-          aria-label="ایستگاه‌های این خط"
-        >
-          {stations
-            .filter((row) => row.lineId === station.lineId)
-            .map((row) => (
-              <button
-                type="button"
-                key={row.id}
-                aria-pressed={row.id === stationId}
-                onClick={() => selectStation(row.id)}
-              >
-                <small>
-                  <bdi>{row.code}</bdi>
-                </small>
-                {row.name}
-              </button>
-            ))}
-        </div>
-      )}
-      <div className="split-detail">
-        <section className="panel">
-          <div className="panel-heading">
-            <h2>صف ایستگاه {station && <bdi>{station.code}</bdi>}</h2>
-            {!queue.loading && !queue.error && (
-              <span className="badge">
-                {queue.data.count.toLocaleString("fa")} گوشی
-              </span>
-            )}
-          </div>
-          <div className="toolbar panel-pad">
-            <label>
-              خط و ایستگاه{" "}
+          {!selection.has("line") && lines.length > 1 && (
+            <label className="assembly-line-choice">
+              <span className="assembly-visually-hidden">خط تولید</span>
               <select
-                value={stationId}
-                onChange={(event) => selectStation(event.target.value)}
+                value={lineId}
+                onChange={(event) =>
+                  select({
+                    station: options.data.find(
+                      (item) => item.lineId === event.target.value,
+                    )?.id,
+                  })
+                }
               >
-                <option value="">انتخاب ایستگاه</option>
-                {stations.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.lineName} · {row.name}
+                {lines.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
                   </option>
                 ))}
               </select>
             </label>
-            {station && (
-              <button onClick={() => reload(revision + 1)}>
-                به‌روزرسانی صف
-              </button>
-            )}
-          </div>
-          {station && (
-            <>
-              {queue.data.access?.scan && (
-                <form className="toolbar panel-pad" onSubmit={enter}>
-                  <label>
-                    بارکد شناسهٔ گوشی{" "}
-                    <input
-                      value={scan}
-                      onChange={(event) => setScan(event.target.value)}
-                      dir="ltr"
-                      required
-                    />
-                  </label>
-                  <button
-                    className="primary"
-                    disabled={busy || !effectiveModelId}
-                  >
-                    ثبت ورود
-                  </button>
-                  {!effectiveModelId && (
-                    <small>مدل گوشی را برای ثبت ورود انتخاب کنید.</small>
-                  )}
-                </form>
-              )}
-              <ul className="record-list">
-                {queue.data.items.map((row) => {
-                  const entry = (
-                    <>
-                      <bdi>{row.imei ?? row.unitCode}</bdi>
-                      <span className="badge">{stages[row.status]}</span>
+          )}
+          {models.length > 0 && (
+            <div className="assembly-models" role="group" aria-label="مدل گوشی">
+              {models.map((item) => (
+                <button
+                  className="assembly-button small"
+                  key={item.id}
+                  aria-pressed={modelId === item.id}
+                  onClick={() =>
+                    select({
+                      ...(selection.has("line") ? { line: lineId } : {}),
+                      model: item.id,
+                      station: item.stationIds[0],
+                    })
+                  }
+                >
+                  {item.name}
+                </button>
+              ))}
+            </div>
+          )}
+          {queue.data.access.pdf && (
+            <button
+              className="assembly-button small"
+              disabled={busy || loading}
+              onClick={() => void print()}
+            >
+              <AssemblyIcon icon="pdf" /> PDF
+            </button>
+          )}
+        </div>
+      </header>
+      {pending.data.count > 0 && (
+        <div className="assembly-receive">
+          <strong>
+            {assemblyNumber(pending.data.count)} سبد تحویل مونتاژ شده و منتظر
+            تأیید دریافت است:
+          </strong>
+          {pending.data.data.map((basket) => (
+            <button
+              key={basket.id}
+              className="assembly-button small green"
+              disabled={
+                busy || pending.loading || basket.handedBy === profile.id
+              }
+              title={
+                basket.handedBy === profile.id
+                  ? "دریافت سبد باید توسط کاربر دیگر تأیید شود."
+                  : undefined
+              }
+              onClick={() => void receiveBasket(basket)}
+            >
+              <AssemblyIcon icon="check" /> <bdi>{basket.code}</bdi>
+            </button>
+          ))}
+          {pending.data.count > pending.data.data.length && (
+            <Link
+              className="assembly-button small"
+              to={
+                "/basket?" +
+                new URLSearchParams({ line: lineId, mode: "incoming" })
+              }
+            >
+              همه سبدها
+            </Link>
+          )}
+        </div>
+      )}
+      {(options.error ||
+        board.error ||
+        queue.error ||
+        pending.error ||
+        error) && (
+        <p className="assembly-alert" role="alert">
+          {options.error ||
+            board.error ||
+            queue.error ||
+            pending.error ||
+            error}
+        </p>
+      )}
+      {notice && (
+        <p className="assembly-notice" role="status">
+          {notice}
+        </p>
+      )}
+      <nav className="assembly-route" aria-label="ایستگاه‌ها">
+        {stationChoices.map((item) => {
+          const count = board.data.counts
+            .filter(
+              (entry) =>
+                entry.stationId === item.id &&
+                (!modelId || entry.modelId === modelId),
+            )
+            .reduce((sum, entry) => sum + entry.count, 0);
+          return (
+            <button
+              key={item.id}
+              aria-pressed={stationId === item.id}
+              onClick={() =>
+                select({
+                  ...(selection.has("line") ? { line: lineId } : {}),
+                  ...(modelId ? { model: modelId } : {}),
+                  station: item.id,
+                })
+              }
+            >
+              <span dir="ltr">{item.code}</span>
+              <strong>{item.name}</strong>
+              <span>
+                {board.loading
+                  ? "—"
+                  : count
+                    ? assemblyNumber(count) + " گوشی"
+                    : "خالی"}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+      {station ? (
+        <div className="assembly-split">
+          <section className="panel assembly-queue">
+            <header>
+              <h2>صف ایستگاه {station.code}</h2>
+              <p>
+                {station.name} · سقف تست مجدد {assemblyNumber(currentMax)}
+              </p>
+            </header>
+            {loading && !items.length ? (
+              <p className="assembly-empty" role="status">
+                در حال دریافت صف…
+              </p>
+            ) : !items.length ? (
+              <div className="assembly-empty">
+                <AssemblyIcon icon="cpu" /> گوشی‌ای در این ایستگاه نیست
+              </div>
+            ) : (
+              <ul>
+                {items.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      aria-pressed={item.id === chosen?.id}
+                      onClick={() =>
+                        select({
+                          ...(selection.has("line") ? { line: lineId } : {}),
+                          ...(modelId ? { model: modelId } : {}),
+                          station: stationId,
+                          item: item.id,
+                        })
+                      }
+                    >
+                      <span>
+                        <bdi>{item.imei ?? item.unitCode}</bdi>
+                        <AssemblyBadge status={item.status} />
+                      </span>
                       <small>
-                        {row.modelName} · <bdi>{row.unitCode}</bdi> ·{" "}
-                        <bdi>{row.orderCode}</bdi>
+                        <bdi>{item.unitCode}</bdi> · سبد <bdi>{item.code}</bdi>
                       </small>
-                    </>
-                  );
-                  return (
-                    <li key={row.id}>
-                      {row.visitId ? (
-                        <Link
-                          to={
-                            "?" +
-                            new URLSearchParams({
-                              ...(lineId ? { line: lineId } : {}),
-                              station: stationId,
-                              visit: row.visitId,
-                            })
-                          }
-                          aria-current={
-                            row.visitId === selectedVisit ? "true" : undefined
-                          }
-                        >
-                          {entry}
-                        </Link>
-                      ) : (
-                        <div className="record-static">{entry}</div>
-                      )}
-                    </li>
-                  );
-                })}
+                    </button>
+                  </li>
+                ))}
               </ul>
-              {!queue.loading && !queue.data.count && (
-                <p className="panel-pad">گوشی در این صف نیست.</p>
-              )}
+            )}
+            {queue.data.count > 12 && (
               <Pagination
                 page={page}
-                count={queue.data.count ?? 0}
-                onPage={setPage}
+                count={queue.data.count}
+                onPage={(next) => {
+                  setSelection(
+                    {
+                      ...(selection.has("line") ? { line: lineId } : {}),
+                      ...(modelId ? { model: modelId } : {}),
+                      station: stationId,
+                    },
+                    { replace: true },
+                  );
+                  setPage(next);
+                }}
               />
-            </>
-          )}
-          {(options.error || (station && queue.error) || error) && (
-            <p className="panel-pad" role="alert">
-              {options.error || queue.error || error}
-            </p>
-          )}
-        </section>
-        {selectedVisit ? (
-          <StationVisitPage
-            key={selectedVisit}
-            selectedId={selectedVisit}
-            onUpdated={() => reload((value) => value + 1)}
-          />
-        ) : (
-          <section className="panel detail-placeholder">
-            {queue.loading
-              ? "در حال دریافت صف…"
-              : "برای شروع عملیات، گوشی را در ایستگاه اسکن کنید."}
+            )}
           </section>
-        )}
-      </div>
+          {selectedVisit ? (
+            <StationVisitPage
+              key={selectedVisit}
+              selectedId={selectedVisit}
+              onUpdated={() => {
+                if (!selectedVisitId)
+                  setSelection(
+                    {
+                      ...(selection.has("line") ? { line: lineId } : {}),
+                      ...(modelId ? { model: modelId } : {}),
+                      station: stationId,
+                      visit: selectedVisit,
+                    },
+                    { replace: true },
+                  );
+                refresh();
+              }}
+              canTrace={canTrace}
+            />
+          ) : chosen ? (
+            <div className="assembly-work">
+              <PhoneSummary
+                imei={chosen.imei}
+                unitCode={chosen.unitCode}
+                modelName={chosen.modelName}
+                station={[
+                  ...new Set([
+                    station.code,
+                    chosen.stationName ?? station.name,
+                  ]),
+                ].join(" ")}
+                status={chosen.status}
+                attempt={1}
+                maxRetests={chosen.maxRetests}
+                completed={chosen.routeIndex}
+                total={chosen.routeLength}
+                canTrace={canTrace}
+              />
+              <section className="panel assembly-card">
+                <header>
+                  <h2>ورود گوشی به ایستگاه</h2>
+                </header>
+                <div className="assembly-card-body">
+                  {queue.data.access.scan ? (
+                    <AssemblyScan
+                      key={chosen.id}
+                      autoFocus
+                      disabled={loading || busy}
+                      placeholder="اسکن IMEI یا شناسه گوشی"
+                      label="ورود"
+                      onScan={(code) => enter(code, chosen)}
+                    />
+                  ) : (
+                    <p className="assembly-muted">
+                      ثبت ورود برای اپراتور مجاز ایستگاه در دسترس است.
+                    </p>
+                  )}
+                </div>
+              </section>
+            </div>
+          ) : (
+            <section className="panel assembly-empty">
+              <AssemblyIcon icon="scan" /> گوشی‌ای انتخاب نشده
+            </section>
+          )}
+        </div>
+      ) : (
+        <section className="panel assembly-empty">
+          {loading
+            ? "در حال دریافت ایستگاه‌ها…"
+            : "ایستگاهی برای این خط در دسترس نیست."}
+        </section>
+      )}
     </div>
   );
 }

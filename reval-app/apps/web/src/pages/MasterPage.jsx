@@ -1,360 +1,729 @@
-import { openPrintPreview } from "../components/PrintPreview.jsx";
+import "../catalog/master.css";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { BarcodeLabel } from "../components/BarcodeLabel.jsx";
-import { groups, labels } from "../catalog/catalog.js";
-import { CatalogEditor } from "../catalog/CatalogEditor.jsx";
-import { Versions } from "../catalog/Versions.jsx";
-import { useOptions } from "../catalog/useOptions.js";
+import { Icon } from "../components/Icon.jsx";
 import { Pagination } from "../components/Pagination.jsx";
+import { openReportPrintPreview } from "../components/PrintPreview.jsx";
 import { useResource } from "../components/useResource.js";
 import { errorMessage, request } from "../request/identity.js";
+import { groups, labels } from "../catalog/catalog.js";
+import { CatalogEditor } from "../catalog/CatalogEditor.jsx";
+import {
+  catalogColumns,
+  MasterTable,
+  masterNumber,
+} from "../catalog/MasterTable.jsx";
+import { Versions } from "../catalog/Versions.jsx";
+import { useOptions } from "../catalog/useOptions.js";
 
+/** @typedef {import("../catalog/catalog.js").Entry} Entry */
 const empty = /** @type {import("../catalog/catalog.js").EntryList} */ ({
   data: [],
   count: 0,
 });
-const masterFilters = new Map([
-  [
-    "skus",
-    {
-      kind: "partTypes",
-      param: "partTypeId",
-      label: "نوع قطعه",
-      all: "همهٔ نوع‌ها",
-    },
-  ],
-  [
-    "stations",
-    { kind: "models", param: "modelId", label: "مدل گوشی", all: "همهٔ مدل‌ها" },
-  ],
+const emptyOverview =
+  /** @type {{counts:Record<string,number>,finalChecks:{code:string,name:string}[]}} */ ({
+    counts: {},
+    finalChecks: [],
+  });
+const emptyZones =
+  /** @type {{code:string,count:number,modelIds:string[],partTypeIds:string[]}[]} */ ([]);
+const viewData = new Map([
+  ["models", ["colors"]],
+  ["skus", ["partTypes", "suppliers", "models"]],
+  ["partTypes", ["units"]],
+  ["stations", ["models", "tests"]],
+  ["tests", ["partTypes"]],
+  ["locations", ["models", "partTypes"]],
 ]);
-/** @typedef {import("../catalog/catalog.js").Entry} Entry */
+const sectionTitles = {
+  skus: "قطعات",
+  partTypes: "انواع قطعه",
+  stations: "ایستگاه‌های مونتاژ",
+  tests: "تست‌های مرحله‌ای",
+  locations: "موقعیت‌ها",
+  suppliers: "تأمین‌کنندگان",
+};
 
-/** @param {{ profile: import("../request/identity.js").Profile }} props */
+/** @param {{profile:import("../request/identity.js").Profile}} props */
 export function MasterPage({ profile }) {
-  const [group, setGroup] = useState(0);
-  const [kind, setKind] = useState("models");
+  const [params, setParams] = useSearchParams();
+  const group =
+    groups.find((item) => item.key === params.get("tab")) ?? groups[0];
+  const kindParam = params.get("kind") ?? "";
+  const kind = group.kinds.includes(kindParam) ? kindParam : group.kinds[0];
   const [page, setPage] = useState(0);
+  const [warehousePage, setWarehousePage] = useState(0);
   const [query, setQuery] = useState("");
-  const [filterId, setFilterId] = useState("");
+  const [filterId, setFilter] = useState("");
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState(
-    /** @type {Entry | null | undefined} */ (undefined),
+    /** @type {{kind:string,entry?:Entry}|null} */ (null),
   );
-  const [modelId, selectModel] = useState("");
-  const [label, setLabel] = useState(/** @type {Entry | null} */ (null));
+  const [selectedId, select] = useState("");
+  const [warehouseId, setWarehouse] = useState("");
+  const [label, setLabel] = useState(/** @type {Entry|null} */ (null));
   const [error, setError] = useState("");
-  const filter = masterFilters.get(kind);
-  const options = useOptions(filter ? [filter.kind] : [], revision, false);
-  const listQuery = new URLSearchParams({ page: String(page), q: query });
-  if (filter && filterId) listQuery.set(filter.param, filterId);
-  const collection = useResource(
-    "/master/" + kind + "?" + listQuery,
+  const [printing, setPrinting] = useState(false);
+  const overview = useResource("/master/overview", emptyOverview, revision);
+  const isWarehouse = group.key === "warehouses";
+  const listKind = isWarehouse ? "locations" : kind;
+  const options = useOptions(viewData.get(listKind) ?? [], revision, false);
+  const warehouses = useResource(
+    isWarehouse
+      ? "/master/warehouses?workspace=true&page=" + warehousePage
+      : null,
     empty,
     revision,
   );
+  const warehouse =
+    warehouses.data.data.find((item) => item.id === warehouseId) ??
+    warehouses.data.data[0];
+  const zones = useResource(
+    warehouse
+      ? "/master/warehouse-zones?" +
+          new URLSearchParams({ warehouseId: warehouse.id })
+      : null,
+    emptyZones,
+    revision,
+  );
+  const stationModelId =
+    listKind === "stations"
+      ? filterId ||
+        options.entries.models?.find((item) => item.active)?.id ||
+        options.entries.models?.[0]?.id ||
+        ""
+      : "";
+  const currentBom = useResource(
+    stationModelId
+      ? "/master/versions?" +
+          new URLSearchParams({
+            type: "bom",
+            modelId: stationModelId,
+            workspace: "true",
+            size: "1",
+          })
+      : null,
+    /** @type {{current?:import("../catalog/catalog.js").Revision}} */ ({}),
+    revision,
+  );
+  const listQuery = new URLSearchParams({
+    page: String(page),
+    workspace: "true",
+    ...(query ? { q: query } : {}),
+  });
+  if (warehouse) listQuery.set("parentId", warehouse.id);
+  if (listKind === "skus" && filterId) listQuery.set("partTypeId", filterId);
+  if (stationModelId) listQuery.set("modelId", stationModelId);
+  const collection = useResource(
+    !isWarehouse || warehouse ? "/master/" + listKind + "?" + listQuery : null,
+    empty,
+    revision,
+  );
+  const models = collection.data.data;
   const model =
     kind === "models"
-      ? (collection.data.data.find((entry) => entry.id === modelId) ??
-        collection.data.data[0])
+      ? (models.find((item) => item.id === selectedId) ?? models[0])
       : undefined;
-  const createAllowed = profile.permissions.includes("master:create");
-  const editAllowed = profile.permissions.includes(
-    "master:" + (kind === "stations" ? "settings" : "edit"),
+  const canCreate = profile.permissions.includes("master:create");
+  const canEdit = profile.permissions.includes("master:edit");
+  const canPrint = profile.permissions.includes("master:pdf");
+  const columns = catalogColumns(
+    listKind,
+    options.entries,
+    currentBom.data.current?.lines,
   );
-  const printAllowed = profile.permissions.includes("master:pdf");
 
-  /** @param {string} next */
-  function selectKind(next) {
-    setKind(next);
-    setPage(0);
+  /** @param {{key:string,kinds:string[]}} next @param {string} [nextKind] */
+  function change(next, nextKind) {
+    setParams({
+      ...(next.key === "models" ? {} : { tab: next.key }),
+      ...(nextKind && nextKind !== next.kinds[0] ? { kind: nextKind } : {}),
+    });
     setQuery("");
-    setFilterId("");
+    setPage(0);
+    setFilter("");
+    select("");
     setError("");
-    selectModel("");
   }
   /** @param {Entry} entry */
   async function toggle(entry) {
     setError("");
     try {
-      await request("/master/" + kind + "/" + entry.id, {
+      await request("/master/" + entry.kind + "/" + entry.id, {
         method: "PATCH",
         body: { version: entry.version, active: !entry.active },
       });
       setRevision((value) => value + 1);
-    } catch (error) {
-      setError(errorMessage(error));
+    } catch (issue) {
+      setError(errorMessage(issue));
     }
   }
-  async function printList() {
+  async function print() {
+    setPrinting(true);
+    setError("");
     try {
-      await request("/master/" + kind + "/export?" + listQuery);
-      openPrintPreview();
-    } catch (error) {
-      setError(errorMessage(error));
+      const filters = new URLSearchParams(listQuery);
+      filters.delete("page");
+      filters.set("all", "true");
+      /** @type {import("../catalog/catalog.js").EntryList} */
+      const output = await request(
+        "/master/" + listKind + "/export?" + filters,
+      );
+      openReportPrintPreview({
+        title:
+          "گزارش اطلاعات پایه · " +
+          (sectionTitles[
+            /** @type {keyof typeof sectionTitles} */ (listKind)
+          ] ?? group.title),
+        context: [
+          warehouse?.name,
+          options.entries.models?.find((item) => item.id === stationModelId)
+            ?.name,
+          options.entries.partTypes?.find((item) => item.id === filterId)?.name,
+          query,
+        ]
+          .filter((item) => Boolean(item))
+          .map(String),
+        headers: columns.map((column) => column.label),
+        rows: output.data.map((row) =>
+          columns.map((column) => column.value(row)),
+        ),
+      });
+    } catch (issue) {
+      setError(errorMessage(issue));
+    } finally {
+      setPrinting(false);
     }
   }
-
+  /** @param {Entry} item */
+  function rowActions(item) {
+    const allowed =
+      item.kind === "stations"
+        ? profile.permissions.includes("master:settings")
+        : canEdit;
+    return (
+      <>
+        {allowed && ["models", "stations", "suppliers"].includes(item.kind) && (
+          <button
+            className="master-button small"
+            onClick={() => setEditor({ kind: item.kind, entry: item })}
+          >
+            ویرایش
+          </button>
+        )}
+        {canPrint && (
+          <button
+            className="master-button small"
+            onClick={() => setLabel(item)}
+          >
+            بارکد
+          </button>
+        )}
+        {allowed && (
+          <button
+            className="master-button small"
+            aria-label={
+              (item.active ? "غیرفعال‌سازی " : "فعال‌سازی ") + item.name
+            }
+            onClick={() => void toggle(item)}
+          >
+            {item.active ? "غیرفعال‌سازی" : "فعال‌سازی"}
+          </button>
+        )}
+      </>
+    );
+  }
+  const auxiliary = group.kinds.filter((item) => item !== group.kinds[0]);
+  const filterOptions =
+    listKind === "skus"
+      ? options.entries.partTypes
+      : listKind === "stations"
+        ? options.entries.models
+        : undefined;
+  const search = ["skus", "partTypes", "locations"].includes(listKind);
+  const title =
+    sectionTitles[/** @type {keyof typeof sectionTitles} */ (listKind)] ??
+    labels[listKind];
+  const issue =
+    error ||
+    overview.error ||
+    options.error ||
+    warehouses.error ||
+    zones.error ||
+    collection.error ||
+    currentBom.error;
+  const modelColors = model?.data.colorIds
+    ?.map(
+      (/** @type {string} */ id) =>
+        options.entries.colors?.find((item) => item.id === id)?.name,
+    )
+    .filter(Boolean)
+    .join("، ");
   return (
-    <>
+    <div className="master-screen">
       <header className="page-header">
         <h1>مدیریت اطلاعات پایه</h1>
-        <div className="toolbar">
-          {printAllowed && (
-            <button
-              disabled={collection.loading || Boolean(collection.error)}
-              onClick={() => void printList()}
-            >
-              PDF
-            </button>
-          )}
-          {createAllowed && (
-            <button className="primary" onClick={() => setEditor(null)}>
-              تعریف {labels[kind]}
-            </button>
-          )}
-        </div>
-      </header>
-      <div className="tabs catalog-tabs">
-        {groups.map((item, index) => (
+        {canPrint && (
           <button
-            key={item.title}
-            aria-pressed={index === group}
-            onClick={() => {
-              setGroup(index);
-              selectKind(item.kinds[0]);
-            }}
+            className="master-button small"
+            disabled={
+              printing ||
+              collection.loading ||
+              options.loading ||
+              Boolean(collection.error)
+            }
+            onClick={() => void print()}
+          >
+            <Icon name="pdf" size={15} /> PDF
+          </button>
+        )}
+      </header>
+      <nav className="master-tabs" aria-label="اطلاعات پایه">
+        {groups.map((item) => (
+          <button
+            key={item.key}
+            aria-pressed={group.key === item.key}
+            onClick={() => change(item)}
           >
             {item.title}
+            {item.key !== "stations" &&
+              overview.data.counts[item.kinds[0]] !== undefined && (
+                <span>{masterNumber(overview.data.counts[item.kinds[0]])}</span>
+              )}
           </button>
         ))}
-      </div>
-      <div className={kind === "models" ? "split-detail" : undefined}>
-        <section className="panel">
-          {kind === "models" && (
-            <div className="panel-heading">
+      </nav>
+      {issue && (
+        <p className="master-error" role="alert">
+          {issue}
+        </p>
+      )}
+      {kind === "models" ? (
+        <div className="master-split">
+          <section className="panel master-card master-model-list">
+            <header>
               <h2>گوشی‌ها</h2>
-            </div>
-          )}
-          <div className="toolbar panel-pad">
-            {groups[group].kinds.length > 1 && (
-              <label>
-                نوع اطلاعات
-                <select
-                  value={kind}
-                  onChange={(event) => selectKind(event.target.value)}
+              {canCreate && (
+                <button
+                  className="master-button small primary"
+                  onClick={() => setEditor({ kind })}
                 >
-                  {groups[group].kinds.map((item) => (
-                    <option key={item} value={item}>
-                      {labels[item]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label>
-              جست‌وجوی نام یا کد
-              <input
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setPage(0);
-                }}
-              />
-            </label>
-            {filter && (
-              <label>
-                {filter.label}
-                <select
-                  value={filterId}
-                  disabled={options.loading || Boolean(options.error)}
-                  onChange={(event) => {
-                    setFilterId(event.target.value);
-                    setPage(0);
-                  }}
-                >
-                  <option value="">{filter.all}</option>
-                  {(options.entries[filter.kind] ?? []).map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.name} · {option.code}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-          {(error || collection.error || (filter && options.error)) && (
-            <p role="alert" className="panel-pad">
-              {error || collection.error || options.error}
-            </p>
-          )}
-          {kind === "models" && (
-            <ul className="record-list">
-              {collection.data.data.map((item) => (
-                <li key={item.id}>
+                  + تعریف گوشی جدید
+                </button>
+              )}
+            </header>
+            <ul>
+              {models.map((row) => (
+                <li key={row.id}>
                   <button
-                    type="button"
-                    aria-pressed={model?.id === item.id}
-                    onClick={() => selectModel(item.id)}
+                    aria-pressed={model?.id === row.id}
+                    onClick={() => select(row.id)}
                   >
-                    <strong>{item.name}</strong>
-                    <span className={item.active ? "badge active" : "badge"}>
-                      {item.active ? "فعال" : "غیرفعال"}
+                    <span>
+                      <strong>{row.name}</strong>
+                      <span
+                        className={"master-pill " + (row.active ? "on" : "")}
+                      >
+                        {row.active ? "فعال" : "غیرفعال"}
+                      </span>
                     </span>
                     <small>
-                      <bdi>{item.code}</bdi>
+                      <bdi>{row.code}</bdi>
+                    </small>
+                    <small>
+                      {[
+                        row.data.memory,
+                        row.data.colorIds
+                          ?.map(
+                            (/** @type {string} */ id) =>
+                              options.entries.colors?.find(
+                                (item) => item.id === id,
+                              )?.name,
+                          )
+                          .filter(Boolean)
+                          .join("، "),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </small>
                   </button>
                 </li>
               ))}
             </ul>
-          )}
-          {kind !== "models" && (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>کد</th>
-                    <th>نام</th>
-                    <th>جزئیات</th>
-                    <th>وضعیت</th>
-                    <th>عملیات</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {collection.data.data.map((item) => (
-                    <tr key={item.id}>
-                      <td dir="ltr">{item.code}</td>
-                      <td>{item.name}</td>
-                      <td>
-                        {kind === "skus"
-                          ? item.data.specification
-                          : kind === "suppliers"
-                            ? [
-                                item.data.country,
-                                item.data.phone,
-                                item.data.items?.join("، "),
-                              ]
-                                .filter(Boolean)
-                                .join(" · ") || "—"
-                            : kind === "stations"
-                              ? item.data.operation || "—"
-                              : kind === "warehouses"
-                                ? item.data.purpose || "—"
-                                : "—"}
-                      </td>
-                      <td>
-                        <span
-                          className={item.active ? "badge active" : "badge"}
-                        >
-                          {item.active ? "فعال" : "غیرفعال"}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="toolbar">
-                          {["stations", "suppliers"].includes(kind) &&
-                            editAllowed && (
-                              <button onClick={() => setEditor(item)}>
-                                ویرایش
-                              </button>
-                            )}
-                          {editAllowed && (
-                            <button onClick={() => void toggle(item)}>
-                              {item.active ? "غیرفعال‌سازی" : "فعال‌سازی"}
-                            </button>
-                          )}
-                          {printAllowed && (
-                            <button onClick={() => setLabel(item)}>
-                              بارکد
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {collection.loading ? (
-            <p className="panel-pad" role="status">
-              در حال دریافت…
-            </p>
-          ) : (
-            !collection.data.count && (
-              <p className="panel-pad">رکوردی پیدا نشد.</p>
-            )
-          )}
-          <Pagination
-            page={page}
-            count={collection.data.count}
-            onPage={setPage}
-          />
-        </section>
-        {kind === "models" && (
-          <div className="page-stack">
+            {collection.data.count > 12 && (
+              <Pagination
+                page={page}
+                count={collection.data.count}
+                onPage={setPage}
+              />
+            )}
+          </section>
+          <div className="master-stack">
             {model ? (
               <>
-                <section className="panel panel-pad">
-                  <div className="toolbar">
-                    <h2>
-                      {model.name} · <bdi>{model.code}</bdi>
-                    </h2>
-                    <span className={model.active ? "badge active" : "badge"}>
-                      {model.active ? "فعال" : "غیرفعال"}
-                    </span>
-                    {editAllowed && (
-                      <>
-                        <button onClick={() => setEditor(model)}>ویرایش</button>
-                        <button onClick={() => void toggle(model)}>
-                          {model.active ? "غیرفعال‌سازی مدل" : "فعال‌سازی مدل"}
-                        </button>
-                      </>
-                    )}
-                    {printAllowed && (
-                      <button onClick={() => setLabel(model)}>بارکد</button>
-                    )}
-                  </div>
-                  <dl className="master-model-fields">
+                <section className="panel master-card master-model">
+                  <header>
                     <div>
-                      <dt>برند</dt>
-                      <dd>{model.data.brand || "—"}</dd>
+                      <h2>
+                        {model.name} · <bdi>{model.code}</bdi>
+                      </h2>
+                      <p>برند {model.data.brand || "—"}</p>
                     </div>
-                    <div>
-                      <dt>مشخصات فنی</dt>
-                      <dd>{model.data.specification || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt>تعداد IMEI</dt>
-                      <dd>
-                        {Number(model.data.imeiSlots).toLocaleString("fa")}
-                      </dd>
-                    </div>
-                    {model.data.accessories?.length > 0 && (
-                      <div>
-                        <dt>اقلام داخل جعبه</dt>
-                        <dd>{model.data.accessories.join("، ")}</dd>
+                  </header>
+                  <dl>
+                    {[
+                      ["نمایشگر", model.data.screen],
+                      ["پردازنده", model.data.chipset],
+                      ["حافظه", model.data.memory],
+                      ["دوربین", model.data.camera],
+                      ["باتری", model.data.battery],
+                      ["سیستم‌عامل", model.data.os],
+                      ["رنگ‌ها", modelColors],
+                      ["اقلام جعبه", model.data.accessories?.join("، ")],
+                      ...(model.data.specification
+                        ? [["مشخصات فنی", model.data.specification]]
+                        : []),
+                      ...(model.data.imeiSlots === 1
+                        ? [["تعداد IMEI", masterNumber(1)]]
+                        : []),
+                    ].map(([label, value]) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{value || "—"}</dd>
                       </div>
-                    )}
+                    ))}
                   </dl>
                 </section>
-                <Versions key={model.id} model={model} editable={editAllowed} />
+                <Versions
+                  key={model.id}
+                  model={model}
+                  editable={canEdit}
+                  actions={
+                    canEdit && (
+                      <button
+                        className="master-button"
+                        onClick={() => void toggle(model)}
+                      >
+                        {model.active ? "غیرفعال‌سازی مدل" : "فعال‌سازی مدل"}
+                      </button>
+                    )
+                  }
+                />
+                <div className="master-aux">
+                  {canEdit && (
+                    <button
+                      className="master-button small"
+                      onClick={() => setEditor({ kind, entry: model })}
+                    >
+                      ویرایش مدل
+                    </button>
+                  )}
+                  {canPrint && (
+                    <button
+                      className="master-button small"
+                      onClick={() => setLabel(model)}
+                    >
+                      بارکد مدل
+                    </button>
+                  )}
+                </div>
               </>
             ) : (
-              <section className="panel detail-placeholder">
-                مدلی برای مشاهده فهرست قطعات ثبت نشده است.
+              <section className="panel master-empty">
+                {collection.loading
+                  ? "در حال دریافت مدل‌ها…"
+                  : "مدلی ثبت نشده است."}
               </section>
             )}
           </div>
-        )}
-      </div>
-      {editor !== undefined && (
+        </div>
+      ) : (
+        <>
+          {isWarehouse && (
+            <>
+              <div className="master-warehouses">
+                {warehouses.data.data.map((row) => (
+                  <button
+                    key={row.id}
+                    aria-pressed={row.id === warehouse?.id}
+                    onClick={() => {
+                      setWarehouse(row.id);
+                      setQuery("");
+                      setPage(0);
+                    }}
+                  >
+                    <span>
+                      <strong>{row.name}</strong>
+                      <bdi>{row.code}</bdi>
+                    </span>
+                    <small>
+                      {masterNumber(row.workspace?.locationCount)} موقعیت
+                      {row.data.purpose ? " · " + row.data.purpose : ""}
+                    </small>
+                  </button>
+                ))}
+              </div>
+              {warehouses.data.count > 12 && (
+                <Pagination
+                  page={warehousePage}
+                  count={warehouses.data.count}
+                  onPage={setWarehousePage}
+                />
+              )}
+              <section className="panel master-card">
+                <header>
+                  <div>
+                    <h2>بخش‌بندی انبار</h2>
+                    <p>کاربری انبار و محدودیت‌های ثبت‌شده برای موقعیت‌ها</p>
+                  </div>
+                  <div className="master-row-actions">
+                    {warehouse && rowActions(warehouse)}
+                    {canCreate && (
+                      <button
+                        className="master-button small"
+                        onClick={() => setEditor({ kind: "warehouses" })}
+                      >
+                        تعریف انبار
+                      </button>
+                    )}
+                  </div>
+                </header>
+                {zones.data.length ? (
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          {[
+                            "بخش",
+                            "عنوان",
+                            "کاربری",
+                            "اقلام مجاز",
+                            "تعداد موقعیت",
+                          ].map((item) => (
+                            <th key={item}>{item}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {zones.data.map((zone) => {
+                          const names = [
+                            ...(options.entries.partTypes ?? []),
+                            ...(options.entries.models ?? []),
+                          ]
+                            .filter(
+                              (item) =>
+                                zone.partTypeIds.includes(item.id) ||
+                                zone.modelIds.includes(item.id),
+                            )
+                            .map((item) => item.name);
+                          return (
+                            <tr key={zone.code}>
+                              <td>
+                                <bdi className="master-code">{zone.code}</bdi>
+                              </td>
+                              <td>
+                                بخش <bdi>{zone.code}</bdi>
+                              </td>
+                              <td>{warehouse?.data.purpose || "—"}</td>
+                              <td>{names.join("، ") || "همه"}</td>
+                              <td>{masterNumber(zone.count)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="master-empty">
+                    موقعیتی برای این انبار ثبت نشده است.
+                  </p>
+                )}
+              </section>
+            </>
+          )}
+          <section className="panel master-card">
+            <header>
+              <div>
+                {listKind !== "skus" && <h2>{title}</h2>}
+                {filterOptions && (
+                  <div
+                    className="master-segments"
+                    role="group"
+                    aria-label={listKind === "skus" ? "نوع قطعه" : "مدل گوشی"}
+                  >
+                    {listKind === "skus" && (
+                      <button
+                        aria-pressed={!filterId}
+                        onClick={() => {
+                          setFilter("");
+                          setPage(0);
+                        }}
+                      >
+                        همه
+                      </button>
+                    )}
+                    {filterOptions.map((item) => (
+                      <button
+                        aria-pressed={
+                          (listKind === "stations"
+                            ? stationModelId
+                            : filterId) === item.id
+                        }
+                        key={item.id}
+                        onClick={() => {
+                          setFilter(item.id);
+                          setPage(0);
+                        }}
+                      >
+                        {item.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="toolbar">
+                {search && (
+                  <input
+                    className="master-search"
+                    aria-label="جست‌وجوی نام یا کد"
+                    placeholder={
+                      listKind === "skus"
+                        ? "جست‌وجوی کد، عنوان یا تأمین‌کننده"
+                        : "جست‌وجوی نام یا کد"
+                    }
+                    maxLength={100}
+                    value={query}
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                      setPage(0);
+                    }}
+                  />
+                )}
+                {canCreate && (!isWarehouse || warehouse) && (
+                  <button
+                    className="master-button small primary"
+                    onClick={() => setEditor({ kind: listKind })}
+                  >
+                    +{" "}
+                    {listKind === "suppliers"
+                      ? "تأمین‌کننده جدید"
+                      : listKind === "locations"
+                        ? "تعریف موقعیت"
+                        : "تعریف " + labels[listKind]}
+                  </button>
+                )}
+              </div>
+            </header>
+            <MasterTable
+              rows={collection.data.data}
+              columns={columns}
+              actions={rowActions}
+            />
+            {collection.loading ? (
+              <p className="master-empty" role="status">
+                در حال دریافت…
+              </p>
+            ) : (
+              !collection.data.count && (
+                <p className="master-empty">رکوردی پیدا نشد.</p>
+              )
+            )}
+            {collection.data.count > 12 && (
+              <Pagination
+                page={page}
+                count={collection.data.count}
+                onPage={setPage}
+              />
+            )}
+          </section>
+          {kind === "tests" && (
+            <section className="panel master-card">
+              <header>
+                <h2>چک‌لیست کنترل کیفیت نهایی</h2>
+              </header>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>کد</th>
+                      <th>عنوان تست</th>
+                      <th>نتایج مجاز</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overview.data.finalChecks.map((item) => (
+                      <tr key={item.code}>
+                        <td>
+                          <bdi>{item.code}</bdi>
+                        </td>
+                        <td>{item.name}</td>
+                        <td>قبول / رد</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+      {!isWarehouse && auxiliary.length > 0 && (
+        <div className="master-aux">
+          {kind === "models" && (
+            <input
+              className="master-search"
+              aria-label="جست‌وجوی مدل"
+              placeholder="جست‌وجوی مدل"
+              maxLength={100}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setPage(0);
+                select("");
+              }}
+            />
+          )}
+          <button
+            type="button"
+            className="master-button small"
+            aria-pressed={kind === group.kinds[0]}
+            onClick={() => change(group)}
+          >
+            {labels[group.kinds[0]]}
+          </button>
+          {auxiliary.map((item) => (
+            <button
+              type="button"
+              className="master-button small"
+              key={item}
+              aria-pressed={kind === item}
+              onClick={() => change(group, item)}
+            >
+              {labels[item]}
+            </button>
+          ))}
+        </div>
+      )}
+      {editor && (
         <CatalogEditor
-          kind={kind}
-          entry={editor ?? undefined}
-          onClose={() => setEditor(undefined)}
-          onSave={() => {
-            setEditor(undefined);
+          kind={editor.kind}
+          entry={editor.entry}
+          parentId={warehouse?.id}
+          allowInitialBom={canEdit}
+          onClose={() => setEditor(null)}
+          onSave={(id) => {
+            if (editor.kind === "models") select(id);
+            if (editor.kind === "warehouses") setWarehouse(id);
+            if (editor.kind === "locations" && !editor.entry && canPrint) {
+              /** @type {Promise<Entry>} */
+              const created = request("/master/locations/" + id);
+              void created
+                .then(setLabel)
+                .catch((issue) => setError(errorMessage(issue)));
+            }
+            setEditor(null);
             setError("");
             setRevision((value) => value + 1);
           }}
@@ -368,6 +737,6 @@ export function MasterPage({ profile }) {
           onClose={() => setLabel(null)}
         />
       )}
-    </>
+    </div>
   );
 }

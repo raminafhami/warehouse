@@ -1114,3 +1114,20 @@ tbody tr:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.pagination.reference-pagination {
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line-2);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.reference-pagination > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.reference-pagination button {
+  min-height: 30px;
+  padding-inline: 10px;
+}
